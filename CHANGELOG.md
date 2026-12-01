@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/heroku/js-blanket/compare/js-blanket-v1.4.0...js-blanket-v1.4.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update cross-spawn to 7.1.2 ([#84](https://github.com/heroku/js-blanket/issues/84)) ([fc84889](https://github.com/heroku/js-blanket/commit/fc84889a15d733758fa1a017ebc7365f63d4f1b8))
+
 ## [1.4.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.3.0...js-blanket-v1.4.0) (2026-11-13)
 
 
