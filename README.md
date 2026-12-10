@@ -183,8 +183,11 @@ A list of useful scripts when developing against the codebase:
 # All code quality checks and tests
 pnpm check
 
-# Run the full test suite with coverage reporting
+# Run the test suite
 pnpm test
+
+# Run the test suite with coverage reporting
+pnpm test:coverage
 
 # Check code quality with ESLint
 pnpm lint
@@ -194,9 +197,6 @@ pnpm format
 
 # Run TypeScript type checking
 pnpm type-check
-
-# Run the continuous integration checks (linting, type checking, and tests)
-pnpm ci
 ```
 
 ## Development Workflow
@@ -214,15 +214,12 @@ For the best development experience:
 
 ### Testing Requirements
 
-Tests are located in `src/**/*.test.ts` and run against the compiled JavaScript
-in `dist/`. The test suite includes:
+Tests are located in `src/**/*.test.ts` and run with Vitest directly against the
+TypeScript sources. The test suite includes:
 
 - Unit tests for all public APIs
 - Type safety validation tests
-- Coverage reporting with c8 (HTML and text-summary)
-
-Tests automatically run in silent mode (`LOG_LEVEL=silent`) to keep output
-clean.
+- Coverage reporting with Vitest's v8 provider (text-summary and lcov)
 
 ### Build Outputs
 

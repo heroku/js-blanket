@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 // - Ignores built artifacts in `dist/`
 // - Applies base JS recommended rules to JS files
 // - Applies TypeScript parsing and TS-specific rules to TS files
-// - Enables common Mocha globals in test files
+// - Lints test files against tsconfig.test.json
 
 export default defineConfig([
   // Global ignores for generated content and dependencies
@@ -66,7 +66,8 @@ export default defineConfig([
     },
   },
 
-  // Test files (Mocha) - Updated for colocation
+  // Test files (Vitest, colocated with src). describe/it/expect are imported
+  // from 'vitest', so no test-runner globals are declared.
   {
     files: [
       'src/**/*.test.ts',
@@ -82,12 +83,6 @@ export default defineConfig([
         sourceType: 'module',
       },
       globals: {
-        describe: 'readonly',
-        it: 'readonly',
-        before: 'readonly',
-        beforeEach: 'readonly',
-        after: 'readonly',
-        afterEach: 'readonly',
         console: 'readonly',
         global: 'readonly',
       },

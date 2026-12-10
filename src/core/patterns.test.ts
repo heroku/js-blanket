@@ -1,5 +1,4 @@
-import { describe, it } from 'mocha';
-import { expect } from 'chai';
+import { describe, expect, it } from 'vitest';
 import { CREDENTIAL_PATTERNS, PII_PATTERNS } from './patterns.js';
 import { Scrubber } from './scrubber.js';
 

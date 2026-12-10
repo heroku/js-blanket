@@ -1,4 +1,4 @@
-// Suppress structured logger output objects while preserving Mocha output
+// Suppress structured logger output objects while preserving test runner output
 const originalLog = console.log.bind(console);
 const originalError = console.error.bind(console);
 

@@ -5,7 +5,7 @@
  * designed for use with any logging library (Winston, Pino, Bunyan, etc.)
  */
 
-import { expect } from 'chai';
+import { describe, expect, it } from 'vitest';
 import { createRedactor } from './generic.js';
 import { Scrubber } from '../../core/scrubber.js';
 import { HEROKU_FIELDS, GDPR_FIELDS, PCI_FIELDS } from '../../core/presets.js';

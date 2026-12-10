@@ -1,6 +1,6 @@
 // Integration test to verify the public API works correctly
 
-import { expect } from 'chai';
+import { describe, expect, it } from 'vitest';
 import {
   Scrubber,
   createRedactor,

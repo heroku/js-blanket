@@ -22,6 +22,12 @@ updates:
       prefix: 'deps'
       prefix-development: 'deps(dev)'
     groups:
+      # @vitest/coverage-v8 requires the exact same vitest version, so bump
+      # them together, majors included.
+      vitest:
+        patterns:
+          - 'vitest'
+          - '@vitest/*'
       dev-patch-minor-dependencies:
         dependency-type: 'development'
         update-types:
