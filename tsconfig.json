@@ -22,7 +22,7 @@
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["node", "mocha"],
+    "types": ["node"],
     "allowImportingTsExtensions": false,
     "noEmit": false,
     "incremental": true,

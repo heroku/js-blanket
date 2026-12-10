@@ -7,7 +7,7 @@
  * Run with: pnpm test (type-checked during pretest)
  */
 
-import { expect } from 'chai';
+import { describe, expect, it } from 'vitest';
 import { Scrubber } from './scrubber.js';
 import type { ScrubConfig, ScrubResult } from './types.js';
 

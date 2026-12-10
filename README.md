@@ -214,12 +214,12 @@ For the best development experience:
 
 ### Testing Requirements
 
-Tests are located in `src/**/*.test.ts` and run against the compiled JavaScript
-in `dist/`. The test suite includes:
+Tests are located in `src/**/*.test.ts` and run with Vitest directly against the
+TypeScript sources. The test suite includes:
 
 - Unit tests for all public APIs
 - Type safety validation tests
-- Coverage reporting with c8 (HTML and text-summary)
+- Coverage reporting with Vitest's v8 provider (text-summary and lcov)
 
 Tests automatically run in silent mode (`LOG_LEVEL=silent`) to keep output
 clean.

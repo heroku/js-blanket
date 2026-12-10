@@ -10,7 +10,7 @@
 /package
 node_modules
 
-# Test coverage (c8)
+# Test coverage (vitest)
 coverage/
 
 # local files
