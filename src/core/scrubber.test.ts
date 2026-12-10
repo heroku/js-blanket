@@ -57,6 +57,23 @@ describe('Scrubber', () => {
       expect(data.API_KEY_V2).to.equal('[SCRUBBED]');
       expect(data.myApiKeyHere).to.equal('[SCRUBBED]');
     });
+
+    it('matches every key with a global regex field pattern', () => {
+      // A g-flag RegExp resumes .test() from lastIndex, so without a reset the
+      // second key would be tested from the middle and missed.
+      const scrubber = new Scrubber({ fields: [/token/gi] });
+
+      const { data } = scrubber.scrub({
+        access_token: 'a',
+        token: 'b',
+        refresh_token: 'c',
+      });
+      expect(data).to.deep.equal({
+        access_token: '[SCRUBBED]',
+        token: '[SCRUBBED]',
+        refresh_token: '[SCRUBBED]',
+      });
+    });
   });
 
   describe('Path-based scrubbing', () => {

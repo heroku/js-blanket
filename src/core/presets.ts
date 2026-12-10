@@ -1,4 +1,39 @@
 /**
+ * Builds a field pattern for keys whose last word is one of `words`, so the
+ * key names a secret rather than something about one: `aws_credentials` and
+ * `userOtp` match, while `credential_store`, `sessionCount` and
+ * `isSSOEnabled` don't. The word can be followed by one of `qualifiers`
+ * (`session_id`, `otpCode`) and a number (`X-Hub-Signature-256`).
+ *
+ * A word is matched in lower, Capitalized or UPPER case, and starts where a
+ * snake, kebab, camel or SCREAMING_SNAKE key starts a word: `basic_auth`,
+ * `basicAuth` and `BASIC_AUTH` match, `author` and `rootPath` don't. A word
+ * written with a space (`'second factor'`) also matches with `-`, `_` or
+ * nothing between its parts.
+ */
+function lastWord(
+  words: readonly string[],
+  qualifiers: readonly string[] = []
+): RegExp {
+  const capitalized = (word: string): string =>
+    word.charAt(0).toUpperCase() + word.slice(1);
+  const anyCase = (word: string): string =>
+    `(?:${word}|${capitalized(word)}|${word.toUpperCase()})`;
+  const wordStart = (word: string): string =>
+    `(?:(?<![A-Za-z])${word}|${capitalized(word)}|(?<![A-Z])${word.toUpperCase()})`;
+  const phrase = (text: string): string => {
+    const [first = '', ...rest] = text.split(' ');
+    return [wordStart(first), ...rest.map(anyCase)].join('[-_]?');
+  };
+  const qualifier = qualifiers.length
+    ? `(?:[-_]?(?:${qualifiers.map(anyCase).join('|')}))?`
+    : '';
+  return new RegExp(
+    `(?:${words.map(phrase).join('|')})${qualifier}(?:[-_]?\\d{1,8})?$`
+  );
+}
+
+/**
  * Heroku-specific sensitive field patterns
  *
  * Consolidated list of field names and patterns that contain sensitive data in Heroku applications.
@@ -27,9 +62,6 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
 
   // Authentication & Sessions
   /api[-_]?key/i, // Matches api_key, api-key, apikey (case insensitive)
-  'heroku_session_nonce',
-  'postgres_session_nonce',
-  'heroku_user_session',
 
   // Passwords & Secrets
   'pre_shared_key',
@@ -39,11 +71,7 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   /authorization/i,
   /cookie/i,
   'heroku-two-factor-code',
-  'x-addon-sso',
   'heroku-webhook-hmac-sha256', // Heroku webhook signature header
-
-  // SSO & Sessions
-  'www-sso-session',
 
   // Payment
   'payment_method',
@@ -61,6 +89,23 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   /(?:redis|postgres(?:ql)?|mongo(?:db)?|mysql|memcached?|amqp|rabbitmq|clickhouse)[\w-]*_url/i,
   'database_url', // Config var whose value embeds credentials
   'connection_string', // Config var whose value embeds credentials
+
+  // Credentials, sessions, signatures and one-time codes, matched by the
+  // key's last word (see lastWord). These also cover heroku_session_nonce,
+  // heroku_user_session, www-sso-session and x-addon-sso.
+  lastWord(['credential', 'credentials']), // aws_credentials, gitCredentials
+  lastWord(['session'], ['id']), // session, session_id, heroku_user_session
+  lastWord(['nonce']), // heroku_session_nonce, postgres_session_nonce
+  lastWord(['signature']), // X-Amz-Signature, X-Hub-Signature-256
+  lastWord(['saml'], ['request', 'response']), // SAMLResponse
+  lastWord(['assertion']), // client_assertion, SAMLAssertion: signed tokens
+  lastWord(['auth', 'oauth'], ['code', 'header', 'key']), // basic_auth, OAuth
+  lastWord(['otp', 'totp', 'hotp'], ['code']), // otp, userOtp, totp_code
+  lastWord(['sso'], ['url']), // x-addon-sso, sso_url
+  lastWord(['second factor'], ['code']), // second_factor, secondFactor
+  // Not `key` on its own, which would hit cache_key, primary_key, public_key
+  lastWord(['access key', 'signing key', 'encryption key', 'master key']),
+  lastWord(['config vars']), // config_vars, configVars: every value may be secret
 ]);
 
 /**

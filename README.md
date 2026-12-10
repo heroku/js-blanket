@@ -109,13 +109,18 @@ const result = scrubber.scrub(data);
 
 Two pattern presets are exported:
 
-- `PII_PATTERNS`: SSNs, email addresses, US phone numbers and JWTs.
+- `PII_PATTERNS`: SSNs, email addresses, US phone numbers and JWTs. A phone
+  number needs separators (`555-123-4567`, `(555) 123-4567`), so ten digits in a
+  row, which in logs are usually timestamps or IDs, are left alone.
 - `CREDENTIAL_PATTERNS`: credentials in free text, such as error messages and
-  log lines. Heroku API tokens (`HRKU-…`), `Authorization` header values,
-  `Bearer`/`Basic` credentials, the password in a URL, and PEM private keys.
-  Only the secret is replaced, so the surrounding text still reads. A credential
-  is replaced in full up to 16,384 characters, Node's default maximum HTTP
-  header size.
+  log lines. Heroku API tokens (`HRKU-…`); GitHub, npm, AWS access key ID,
+  Slack, Stripe, Anthropic, OpenAI and Salesforce session tokens; JWTs;
+  `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and
+  `Heroku-Two-Factor-Code` header values; `Bearer`/`Basic` credentials; the
+  password in a URL; secret query and form parameters such as `access_token=` or
+  `X-Amz-Signature=`; and PEM private keys. Only the secret is replaced, so the
+  surrounding text still reads. A credential is replaced in full up to 16,384
+  characters, Node's default maximum HTTP header size.
 
 ```typescript
 import { CREDENTIAL_PATTERNS, Scrubber } from '@heroku/js-blanket';
@@ -137,10 +142,31 @@ kept for Digest, Negotiate, NTLM, OAuth and Token.
 A PEM private key keeps its `-----BEGIN … PRIVATE KEY-----` line, and its body
 and END line are replaced. Certificates and public keys are left alone.
 
+A query or form parameter is replaced when its name ends in `token`, `secret`,
+`secret_key`, `password`, `passwd`, `api_key`, `signature` or `credential`
+(`access_token`, `user[password]`, `X-Amz-Signature`), or is `sig`, and it
+follows `?`, `#`, `&` or `;` or starts the text. A form body inside other text
+(`request body: password=…&user=u`) is covered too: after whitespace, a quote or
+`(`, the parameter is replaced when an `&` follows its value. A name that only
+starts with one of those words, like `max_tokens` or `token_type`, is left
+alone, and so is a `NAME=value` elsewhere in prose. That includes a form body
+with a single parameter inside other text (`{"body":"password=…"}`), so redact a
+field like that with `fields` instead.
+
+An unquoted `Cookie: …` or `Set-Cookie: …` header value is replaced to the end
+of the line, since a cookie value can contain quotes and brackets. A `cookie=…`
+parameter or logfmt field stops at whitespace or `&`, so the rest of a log line
+is kept.
+
 `CREDENTIAL_PATTERNS` matches a standalone `Bearer`/`Basic` value only when it
-looks like a credential, so prose like "Basic size dynos" is left alone. Legacy
-UUID-format Heroku tokens look like any other ID, so redact those by exact
-value.
+looks like a credential, so prose like "Basic size dynos" or "BEARER
+AUTHENTICATION REQUIRED" is left alone. Legacy UUID-format Heroku tokens look
+like any other ID, so redact those by exact value.
+
+When you use both presets, put `CREDENTIAL_PATTERNS` first:
+`[...CREDENTIAL_PATTERNS, ...PII_PATTERNS]`. Patterns run in order, so a
+credential pattern then sees the whole header or token rather than one with part
+of it already replaced.
 
 ## Preset Field Lists
 
@@ -169,6 +195,19 @@ const scrubber = new Scrubber({
   fields: [...HEROKU_FIELDS, ...GDPR_FIELDS, ...PCI_FIELDS],
 });
 ```
+
+Most `HEROKU_FIELDS` entries match any key that contains them, in any case, so
+`token` covers `access_token` and `oauth_token`. Credential, session, nonce,
+signature, SAML, assertion, auth, OTP, SSO, second-factor and config-var keys
+match only when that word is the last word of the key, optionally followed by a
+qualifier such as `id`, `code` or `url`. The key then names the secret itself:
+`aws_credentials`, `session_id`, `basicAuth`, `userOtp` and `sso_url` are
+scrubbed, while `credential_store`, `sessionCount`, `isAuthenticated`,
+`isSSOEnabled` and `config_vars_count` are left visible. The word has to start a
+word in the key, so `author`, `rootPath` and `processor` are left alone. Keys
+ending in `access_key`, `signing_key`, `encryption_key` or `master_key` match
+the same way. `key` on its own isn't listed, since it would also cover
+`cache_key`, `primary_key` and `public_key`.
 
 ## Code Quality and Testing
 

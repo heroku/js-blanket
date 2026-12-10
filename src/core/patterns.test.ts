@@ -245,12 +245,40 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(scrub('Basic dXNlcjpwYXNzd29yZA==')).to.equal('Basic [SCRUBBED]');
     });
 
+    it('scrubs a UUID-format token', () => {
+      expect(
+        scrub('sent Bearer 01234567-89ab-cdef-0123-456789abcdef')
+      ).to.equal('sent Bearer [SCRUBBED]');
+    });
+
+    it('scrubs a credential after an uppercase scheme', () => {
+      expect(scrub('sent BEARER abc123def456 to the API')).to.equal(
+        'sent BEARER [SCRUBBED] to the API'
+      );
+      expect(scrub('BASIC dXNlcjpwYXNzd29yZA==')).to.equal('BASIC [SCRUBBED]');
+    });
+
+    it('leaves short and all-lowercase values alone', () => {
+      for (const text of [
+        'sent Bearer abc123',
+        'sent Bearer abcdefghijkl',
+        'sent Basic dTpw',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+
     it('leaves prose alone', () => {
       for (const text of [
         'Basic size dynos are not available in this region',
         'Upgrade from the Basic Professional plan',
         'the bearer instrument',
         'Bearer tokens expire after eight hours',
+        'BASIC PLAN',
+        'BEARER TOKEN REQUIRED',
+        'BASIC AUTHENTICATION FAILED',
+        'BEARER AUTHENTICATION REQUIRED',
+        'Bearer AUTHENTICATION',
       ]) {
         expect(scrub(text)).to.equal(text);
       }
@@ -308,6 +336,283 @@ describe('CREDENTIAL_PATTERNS', () => {
     });
   });
 
+  describe('Cookie, X-Api-Key and Heroku-Two-Factor-Code values', () => {
+    it('scrubs the whole header value', () => {
+      expect(
+        scrub(
+          'Cookie: heroku_session=1; heroku_user_session=abc123\nAccept: */*'
+        )
+      ).to.equal('Cookie: [SCRUBBED]\nAccept: */*');
+      expect(scrub('Set-Cookie: sid=s%3Aabc123; Path=/; HttpOnly')).to.equal(
+        'Set-Cookie: [SCRUBBED]'
+      );
+      expect(scrub('X-Api-Key: 0123456789abcdef')).to.equal(
+        'X-Api-Key: [SCRUBBED]'
+      );
+      expect(scrub('Heroku-Two-Factor-Code: 123456')).to.equal(
+        'Heroku-Two-Factor-Code: [SCRUBBED]'
+      );
+    });
+
+    it('scrubs JSON and object-literal values', () => {
+      expect(scrub('{"cookie":"sid=abc; user=1","accept":"*/*"}')).to.equal(
+        '{"cookie":"[SCRUBBED]","accept":"*/*"}'
+      );
+      expect(scrub("{ 'x-api-key': 'abc123', accept: '*/*' }")).to.equal(
+        "{ 'x-api-key': '[SCRUBBED]', accept: '*/*' }"
+      );
+    });
+
+    it('scrubs a Set-Cookie array as Node gives it', () => {
+      expect(
+        scrub(
+          "{ 'set-cookie': [ 'sid=abc; Path=/', 'csrf=def' ], vary: 'Accept' }"
+        )
+      ).to.equal("{ 'set-cookie': [[SCRUBBED]], vary: 'Accept' }");
+      expect(scrub('{"set-cookie":["sid=abc"],"vary":"Accept"}')).to.equal(
+        '{"set-cookie":[[SCRUBBED]],"vary":"Accept"}'
+      );
+    });
+
+    it('scrubs the rest of an unquoted Cookie value after quotes and brackets', () => {
+      expect(scrub("Cookie: a=b; x='y'; session=s3cr3t\nAccept: */*")).to.equal(
+        'Cookie: [SCRUBBED]\nAccept: */*'
+      );
+      expect(scrub('Cookie: a="x y"; session=s3cr3t')).to.equal(
+        'Cookie: [SCRUBBED]'
+      );
+      expect(
+        scrub('{"msg":"sent Cookie: sid=abc; x=1","level":"info"}')
+      ).to.equal('{"msg":"sent Cookie: [SCRUBBED]","level":"info"}');
+    });
+
+    it('gives the same text when scrubbed twice', () => {
+      for (const text of [
+        'Cookie: sid=abc; user=1',
+        'Set-Cookie: sid=abc; Path=/',
+        '{"cookie":"sid=abc"}',
+        "{ 'set-cookie': [ 'sid=abc; Path=/', 'csrf=def' ], vary: 'Accept' }",
+        'X-Api-Key: 0123456789abcdef',
+      ]) {
+        const once = scrub(text);
+        expect(scrub(once), text).to.equal(once);
+      }
+    });
+
+    it('scrubs a Cookie value in full with either preset first', () => {
+      const text = 'Cookie: email=jo@example.com; heroku_session=s3cr3t';
+      for (const patterns of [
+        [...CREDENTIAL_PATTERNS, ...PII_PATTERNS],
+        [...PII_PATTERNS, ...CREDENTIAL_PATTERNS],
+      ]) {
+        expect(new Scrubber({ patterns }).scrub(text).data).to.equal(
+          'Cookie: [SCRUBBED]'
+        );
+      }
+    });
+
+    it('stops a cookie= parameter at whitespace or &', () => {
+      expect(scrub('?cookie=1&page=2&request_id=abc status=500')).to.equal(
+        '?cookie=[SCRUBBED]&page=2&request_id=abc status=500'
+      );
+      expect(scrub('set-cookie=none status=500 request_id=abc')).to.equal(
+        'set-cookie=[SCRUBBED] status=500 request_id=abc'
+      );
+      expect(scrub('cookie=sid=abc; csrf=def status=500')).to.equal(
+        'cookie=[SCRUBBED] status=500'
+      );
+      expect(scrub('cookie=[SCRUBBED] status=500')).to.equal(
+        'cookie=[SCRUBBED] status=500'
+      );
+    });
+
+    it('leaves other uses of the words alone', () => {
+      for (const text of [
+        'cookies are disabled',
+        'the cookie was not set',
+        'set an api key with --api-key',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+  });
+
+  describe('query and form parameters', () => {
+    it('scrubs secret parameters in a URL', () => {
+      expect(
+        scrub(
+          'GET https://api.example.com/cb?code=abc&access_token=s3cr3t&state=x'
+        )
+      ).to.equal(
+        'GET https://api.example.com/cb?code=abc&access_token=[SCRUBBED]&state=x'
+      );
+      expect(
+        scrub('redirect to https://app.example.com/#id_token=abc.def')
+      ).to.equal('redirect to https://app.example.com/#id_token=[SCRUBBED]');
+      expect(
+        scrub('see https://x.blob.core.windows.net/c/f?sv=2024&sig=abc%2Bdef')
+      ).to.equal(
+        'see https://x.blob.core.windows.net/c/f?sv=2024&sig=[SCRUBBED]'
+      );
+    });
+
+    it('scrubs a presigned S3 URL', () => {
+      expect(
+        scrub(
+          'https://s3.amazonaws.com/b/slug.tgz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ID%2F20261210%2Fus-east-1%2Fs3&X-Amz-Security-Token=FwoGZXIvYXdz&X-Amz-SignedHeaders=host&X-Amz-Signature=abc123'
+        )
+      ).to.equal(
+        'https://s3.amazonaws.com/b/slug.tgz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[SCRUBBED]&X-Amz-Security-Token=[SCRUBBED]&X-Amz-SignedHeaders=host&X-Amz-Signature=[SCRUBBED]'
+      );
+    });
+
+    it('scrubs secret parameters in a form body', () => {
+      expect(
+        scrub(
+          'grant_type=password&username=u&password=hunter2&client_secret=abc'
+        )
+      ).to.equal(
+        'grant_type=password&username=u&password=[SCRUBBED]&client_secret=[SCRUBBED]'
+      );
+      expect(scrub('user%5Bpassword%5D=hunter2&user%5Bemail%5D=a')).to.equal(
+        'user%5Bpassword%5D=[SCRUBBED]&user%5Bemail%5D=a'
+      );
+      expect(
+        scrub(
+          'user[password]=a&password_confirmation=b&aws_secret_access_key=c'
+        )
+      ).to.equal(
+        'user[password]=[SCRUBBED]&password_confirmation=[SCRUBBED]&aws_secret_access_key=[SCRUBBED]'
+      );
+    });
+
+    it('leaves parameters whose name only starts with a secret word alone', () => {
+      const text = '?max_tokens=100&password_policy=strict&token_type=bearer';
+      expect(scrub(text)).to.equal(text);
+    });
+
+    it('scrubs a form body inside other text', () => {
+      expect(scrub('request body: password=hunter2&user=u')).to.equal(
+        'request body: password=[SCRUBBED]&user=u'
+      );
+      expect(
+        scrub('{"body":"client_secret=abc&grant_type=client_credentials"}')
+      ).to.equal(
+        '{"body":"client_secret=[SCRUBBED]&grant_type=client_credentials"}'
+      );
+      expect(scrub('POST /token (refresh_token=abc&scope=x)')).to.equal(
+        'POST /token (refresh_token=[SCRUBBED]&scope=x)'
+      );
+    });
+
+    it('leaves a single parameter in other text alone', () => {
+      for (const text of [
+        '{"body":"password=hunter2"}',
+        'the password=x & y form',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+
+    it('leaves other parameters and prose alone', () => {
+      for (const text of [
+        'https://api.heroku.com/apps?page=2&sort=name',
+        'export DATABASE_PASSWORD=hunter2',
+        'the token=value form is deprecated',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+  });
+
+  describe('JSON Web Tokens', () => {
+    it('scrubs a signed JWT', () => {
+      expect(
+        scrub(
+          'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk expired'
+        )
+      ).to.equal('jwt [SCRUBBED] expired');
+    });
+
+    it('scrubs an unsigned JWT', () => {
+      expect(
+        scrub('jwt eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0. expired')
+      ).to.equal('jwt [SCRUBBED] expired');
+    });
+
+    it('scrubs a JWT after a hyphenated prefix', () => {
+      expect(
+        scrub('sent Bearer-eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln now')
+      ).to.equal('sent Bearer-[SCRUBBED] now');
+    });
+
+    it('scrubs a JWT with a segment longer than 16,384 characters in full', () => {
+      expect(scrub(`jwt eyJ${'a'.repeat(20_000)}.eyJb.c2ln end`)).to.equal(
+        'jwt [SCRUBBED] end'
+      );
+    });
+
+    it('leaves a lone base64 JSON object alone', () => {
+      const text = 'header eyJhbGciOiJIUzI1NiJ9 only';
+      expect(scrub(text)).to.equal(text);
+    });
+  });
+
+  describe('third-party tokens', () => {
+    const alnum36 = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789';
+
+    it('scrubs tokens with a known prefix', () => {
+      // These are all fake, made-up values in each provider's token format, not real credentials.
+      for (const token of [
+        // Fake GitHub tokens
+        `ghp_${alnum36}`,
+        `gho_${alnum36}`,
+        `ghs_${alnum36}`,
+        `github_pat_11ABCDEFG0123456789_${alnum36}`,
+        // Fake npm token
+        `npm_${alnum36}`,
+        // AWS's documented example access key IDs
+        'AKIAIOSFODNN7EXAMPLE',
+        'ASIAIOSFODNN7EXAMPLE',
+        // Fake Slack tokens
+        'xoxb-123456789012-1234567890123-AbCdEfGhIjKlMnOp',
+        'xoxp-123456789012-abcdefABCDEF',
+        // Fake Stripe keys
+        'sk_live_51HabcdefghijklmnopqrstuvWXYZ',
+        'rk_test_51HabcdefghijklmnopqrstuvWXYZ',
+        // Fake Anthropic and OpenAI keys
+        'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789',
+        'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789',
+      ]) {
+        expect(scrub(`token ${token} leaked`), token).to.equal(
+          'token [SCRUBBED] leaked'
+        );
+      }
+    });
+
+    it('keeps the org ID of a Salesforce session ID', () => {
+      expect(
+        scrub(
+          'sid 00D5g000004XyZ1!AQ4AQFzExample_SessionId.abcdefghijklmnopqrstuvwxyz0123456789 rejected'
+        )
+      ).to.equal('sid 00D5g000004XyZ1![SCRUBBED] rejected');
+    });
+
+    it('leaves near misses alone', () => {
+      for (const text of [
+        'npm_config_registry=https://registry.npmjs.org/',
+        'npm_package_version is set',
+        'ghp_short',
+        'AKIA1234',
+        'task_live_abcdefghijklmnopqrstuvwxyz',
+        'sk-learn is a Python library',
+        'org 00D5g000004XyZ1 has no session',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+  });
+
   it('stays fast on long input', () => {
     const inputs = [
       'a.'.repeat(100_000),
@@ -325,10 +630,93 @@ describe('CREDENTIAL_PATTERNS', () => {
       `-----BEGIN PRIVATE KEY-----${'-'.repeat(200_000)}`,
       ('-----BEGIN PRIVATE KEY-----' + 'a '.repeat(10_000)).repeat(50),
       '-----BEGIN PRIVATE KEY-----'.repeat(40_000),
+      'cookie: '.repeat(25_000),
+      `cookie: [${'a'.repeat(200_000)}`,
+      `cookie: [${' '.repeat(200_000)}`,
+      `cookie: ${'="a'.repeat(70_000)}`,
+      `cookie: "${'\\'.repeat(200_000)}`,
+      '?token='.repeat(25_000),
+      `?${'a'.repeat(200_000)}token=`,
+      `?token=${'a'.repeat(200_000)}`,
+      ' token='.repeat(25_000),
+      ` token=${'a'.repeat(200_000)}`,
+      ` ${'a'.repeat(200_000)}token=`,
+      `cookie=${'; '.repeat(100_000)}`,
+      'cookie='.repeat(25_000),
+      'eyJ'.repeat(70_000),
+      'eyJ-'.repeat(50_000),
+      'a-eyJ'.repeat(40_000),
+      `eyJa.${'eyJa.'.repeat(40_000)}`,
+      `eyJ${'a'.repeat(200_000)}.eyJ${'a'.repeat(200_000)}`,
+      'ghp_'.repeat(50_000),
+      `sk-ant-${'-'.repeat(200_000)}`,
+      `00D${'a'.repeat(200_000)}!`,
+      '00Daaaaaaaaaaaa!'.repeat(12_000),
     ];
     for (const input of inputs) {
       const start = performance.now();
       scrub(input);
+      expect(performance.now() - start).to.be.lessThan(500);
+    }
+  });
+});
+
+describe('PII_PATTERNS', () => {
+  const pii = new Scrubber({ patterns: PII_PATTERNS });
+
+  function scrubPii(text: string): string {
+    return pii.scrub(text).data;
+  }
+
+  it('scrubs US phone numbers with separators', () => {
+    for (const phone of [
+      '555-123-4567',
+      '555.123.4567',
+      '(555) 123-4567',
+      '(555)123-4567',
+    ]) {
+      expect(scrubPii(`call ${phone} now`), phone).to.equal(
+        'call [SCRUBBED] now'
+      );
+    }
+  });
+
+  it('leaves ten digits with no separators alone', () => {
+    for (const text of ['unix ts 1765400000 in log', 'build id 2026121012']) {
+      expect(scrubPii(text)).to.equal(text);
+    }
+  });
+
+  it('scrubs email addresses', () => {
+    expect(scrubPii('contact bob.smith+cli@example.co.uk today')).to.equal(
+      'contact [SCRUBBED] today'
+    );
+  });
+
+  it('scrubs JWTs, including after a hyphenated prefix and with long segments', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln';
+    expect(scrubPii(`jwt ${jwt} end`)).to.equal('jwt [SCRUBBED] end');
+    expect(scrubPii(`Bearer-${jwt} end`)).to.equal('Bearer-[SCRUBBED] end');
+    expect(scrubPii(`jwt eyJ${'a'.repeat(20_000)}.eyJb.c2ln end`)).to.equal(
+      'jwt [SCRUBBED] end'
+    );
+  });
+
+  it('does not treat | as part of a top-level domain', () => {
+    const text = 'bob@example.c|m';
+    expect(scrubPii(text)).to.equal(text);
+  });
+
+  it('stays fast on long input', () => {
+    for (const input of [
+      'a.'.repeat(100_000),
+      'a@'.repeat(100_000),
+      `a@${'a.'.repeat(100_000)}`,
+      'eyJ-'.repeat(50_000),
+      '555-'.repeat(50_000),
+    ]) {
+      const start = performance.now();
+      scrubPii(input);
       expect(performance.now() - start).to.be.lessThan(500);
     }
   });

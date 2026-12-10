@@ -256,6 +256,9 @@ export class Scrubber {
   private isSensitiveField(key: string): boolean {
     return this.config.fields.some((field) => {
       if (field instanceof RegExp) {
+        // A RegExp with the g or y flag resumes from lastIndex, so reset it
+        // or the next key may be tested from the middle.
+        field.lastIndex = 0;
         return field.test(key);
       }
       return key.toLowerCase().includes(field.toLowerCase());

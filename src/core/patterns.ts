@@ -1,37 +1,67 @@
 /**
+ * JSON Web Tokens, signed or not (`eyJ….eyJ….`), shared by PII_PATTERNS and
+ * CREDENTIAL_PATTERNS. A JWT can start a word or follow up to 64 word
+ * characters and dashes at the start of one (`Bearer-eyJ…`, `jwt_eyJ…`), so
+ * each run of word characters is scanned from at most a few dozen places and
+ * the cost stays linear on input like `eyJ-eyJ-…`. The segments are
+ * unbounded, so a JWT of any length is replaced in full.
+ */
+const JWT_SOURCE =
+  '(?<=(?:^|[^\\w-])[\\w-]{0,64})eyJ[\\w-]+\\.eyJ[\\w-]+\\.[\\w-]*';
+
+/**
+ * The name and value of a secret query or form parameter, shared by the two
+ * parameter patterns in CREDENTIAL_PATTERNS.
+ */
+const SECRET_PARAM_NAME = String.raw`(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?)(?:\]|%5D)?|sig)`;
+const SECRET_PARAM_VALUE = String.raw`[^\s&#;"'\x60<>()[\]{}]{1,16384}`;
+
+/**
  * Regex patterns for detecting PII in string content
  */
 export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
   // Social Security Numbers (US)
   /\b\d{3}-\d{2}-\d{4}\b/g,
 
-  // Email addresses
-  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g,
+  // Email addresses. Bounded to the lengths RFC 5321 allows, so the cost
+  // stays linear on long input.
+  /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}\b/g,
 
-  // Phone numbers (US format)
-  /\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g,
+  // Phone numbers (US format): 555-123-4567, 555.123.4567 or (555) 123-4567.
+  // Ten digits with no separators are left alone, since in logs those are
+  // far more often Unix timestamps or IDs.
+  /(?:\(\d{3}\) ?|\b\d{3}[-.])\d{3}[-.]\d{4}\b/g,
 
-  // JWT tokens
-  /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
+  // JSON Web Tokens (see JWT_SOURCE).
+  new RegExp(JWT_SOURCE, 'g'),
 ]);
 
 /**
  * Regex patterns for credentials in free text, such as error messages and log
- * lines: Heroku API tokens, Authorization header values, `Bearer`/`Basic`
- * credentials, and the password in a URL. Each pattern matches only the secret,
+ * lines: Heroku API tokens; GitHub, npm, AWS, Slack, Stripe, Anthropic, OpenAI
+ * and Salesforce tokens; JWTs; Authorization, Cookie, Set-Cookie, X-Api-Key
+ * and Heroku-Two-Factor-Code header values; `Bearer`/`Basic` credentials; the
+ * password in a URL; and secret query and form parameters such as
+ * `access_token=` or `X-Amz-Signature=`. Each pattern matches only the secret,
  * so `Bearer abc123…` becomes `Bearer [SCRUBBED]` and
  * `postgres://user:pass@host` becomes `postgres://[SCRUBBED]@host`. An
  * Authorization value with any scheme other than Bearer or Basic is replaced
  * up to the end of the header value, since its credential can span several
  * parameters (`Digest username="u", response="…"`).
  *
- * Every quantifier is bounded, so the cost stays linear on long input. A
- * credential is matched up to 16,384 characters, Node's default maximum HTTP
- * header size, so any credential that fits in a header is replaced in full.
+ * The cost stays linear on long input. Every quantifier is bounded except the
+ * JWT segments, which keep the cost linear by limiting where a match can start
+ * (see JWT_SOURCE). A credential is matched up to 16,384 characters, Node's
+ * default maximum HTTP header size, so any credential that fits in a header is
+ * replaced in full.
  *
- * Standalone `Bearer`/`Basic` values are matched only when they look like a
- * credential (8 or more characters, with a digit, symbol, or uppercase letter
- * after the first character), so prose like "Basic size dynos" is left alone.
+ * Standalone `Bearer`/`Basic` values, with the scheme written `Bearer`,
+ * `bearer` or `BEARER` (likewise for Basic), are matched only when they look
+ * like a credential: 8 or more characters, and after the first character
+ * neither all lowercase nor all uppercase letters. Prose like "Basic size
+ * dynos" or "BEARER AUTHENTICATION REQUIRED" is left alone, and so are short
+ * values such as `Bearer abc123`; after `Authorization:` any value is
+ * replaced.
  * Legacy UUID-format Heroku tokens look like any other ID; redact those by
  * exact value.
  *
@@ -71,11 +101,37 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   /(?<=\bauthorization["']?\s{0,8}[:=]\s{0,8}'(?:(?:digest|negotiate|ntlm|oauth|token)\s{1,8})?)(?!(?:bearer|basic|digest|negotiate|ntlm|oauth|token)\s)(?:\\.|[^'\\\r\n]){1,16384}/gi,
   /(?<=\bauthorization["']?\s{0,8}[:=]\s{0,8}(?:(?:digest|negotiate|ntlm|oauth|token)\s{1,8})?)(?![\s"'])(?!(?:bearer|basic|digest|negotiate|ntlm|oauth|token)\s)(?:"[^"\r\n]{0,16384}"|[^\r\n"'()[\]<>{}&]){1,16384}/gi,
 
-  // Standalone Bearer values.
-  /(?<=\b[Bb]earer\s{1,8})(?=[\w.~+/=-][a-z]{0,16384}[A-Z\d_.~+/=-])[\w.~+/=-]{8,16384}/g,
+  // Cookie, Set-Cookie, X-Api-Key and Heroku-Two-Factor-Code values, in the
+  // same three forms as Authorization. The whole value is replaced, so a
+  // Cookie header with several cookies is replaced in full. One pattern per
+  // quoting style: double-quoted, single-quoted, an array of quoted values
+  // (how Node gives Set-Cookie: `'set-cookie': [ 'sid=…; Path=/' ]`), and
+  // unquoted. Each skips the others' replacements, so scrubbing twice gives
+  // the same text.
+  /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8}")(?:\\.|[^"\\\r\n]){1,16384}/gi,
+  /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8}')(?:\\.|[^'\\\r\n]){1,16384}/gi,
+  /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8}\[)(?=\s{0,8}["'])[^\]]{1,16384}/gi,
+  // An unquoted Cookie or Set-Cookie value runs to the end of the line, or to
+  // a `"` that doesn't start a quoted cookie value (`sid="…"`), since that
+  // ends the JSON string the header is in. Cookie values can hold quotes,
+  // brackets and other patterns' replacements (`email=[SCRUBBED]`), so
+  // stopping at those would leak the cookies after them. A value that is only
+  // a replacement (`[SCRUBBED]`) is replaced with itself.
+  /(?<=\bcookie["']?\s{0,8}:\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[]))(?:(?<==)"[^"\r\n]{0,16384}"|[^\r\n"]){0,16384}/gi,
+  // `cookie=` is a parameter or a logfmt field rather than a header, so its
+  // value stops at whitespace, `&` or `"`, and the rest of a log line
+  // (`set-cookie=none status=500 request_id=abc`) is kept. A space after `;`
+  // doesn't stop it, so `cookie=sid=abc; csrf=def` is replaced in full.
+  /(?<=\bcookie["']?\s{0,8}=\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[&]))(?:;[ \t]{1,8}|[^\s"&]){0,16384}/gi,
+  /(?<=\b(?:x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8})(?![\s"'])(?:"[^"\r\n]{0,16384}"|[^\r\n"'()[\]<>{}&]){1,16384}/gi,
+
+  // Standalone Bearer values. The two lookaheads skip values that are all
+  // lowercase or all uppercase letters after the first character, which are
+  // words rather than credentials.
+  /(?<=\b(?:[Bb]earer|BEARER)\s{1,8})(?=[\w.~+/=-][a-z]{0,16384}[A-Z\d_.~+/=-])(?=[\w.~+/=-][A-Z]{0,16384}[a-z\d_.~+/=-])[\w.~+/=-]{8,16384}/g,
 
   // Standalone Basic values (base64 of user:password).
-  /(?<=\b[Bb]asic\s{1,8})(?=[A-Za-z\d+/][a-z]{0,16384}[A-Z\d+/=])[A-Za-z\d+/]{8,16384}={0,2}/g,
+  /(?<=\b(?:[Bb]asic|BASIC)\s{1,8})(?=[A-Za-z\d+/][a-z]{0,16384}[A-Z\d+/=])(?=[A-Za-z\d+/][A-Z]{0,16384}[a-z\d+/=])[A-Za-z\d+/]{8,16384}={0,2}/g,
 
   // The userinfo of a URL with a password, including an empty username
   // (`rediss://:password@host`) and a password with an unencoded `/` or `@`:
@@ -86,6 +142,43 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // for the `@` also stops at the next `://`, so text with many URLs and no
   // `@` costs one pass rather than 4,096 characters per URL.
   /(?<=\b[a-z][\d+.a-z-]{0,31}:\/\/)[^\s/?#@:]{0,256}:(?:(?!:\/\/)[^\s"'<>]){0,4096}(?=@)/gi,
+
+  // The value of a query, fragment or form parameter whose name ends in
+  // token, secret, secret key, password, passwd, password confirmation, api
+  // key, signature or credential, or is `sig`: `?access_token=…`,
+  // `#id_token=…`, `&X-Amz-Signature=…`, `user[password]=…`, or a form body
+  // `password=…&user=…`. Names that only start with one, like `max_tokens` or
+  // `token_type`, are left alone. The name must start the text or follow `?`,
+  // `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is left alone. The
+  // value stops at the next separator, whitespace, quote or bracket.
+  new RegExp(
+    `(?<=(?:^|[?#&;])${SECRET_PARAM_NAME}=)${SECRET_PARAM_VALUE}`,
+    'gi'
+  ),
+  // A form body inside other text (`request body: password=…&user=u`). After
+  // whitespace, a quote or `(`, a name counts as a parameter only when an `&`
+  // follows its value, so `the token=value form` and `DATABASE_PASSWORD=…` in
+  // prose are still left alone, and so is a body with a single parameter. The
+  // value can't hold any of those start characters, so each one is scanned at
+  // most once and the cost stays linear.
+  new RegExp(
+    `(?<=[\\s"'(]${SECRET_PARAM_NAME}=)${SECRET_PARAM_VALUE}(?=&)`,
+    'gi'
+  ),
+
+  // JSON Web Tokens (see JWT_SOURCE).
+  new RegExp(JWT_SOURCE, 'g'),
+
+  // Third-party tokens with a known prefix: GitHub (`ghp_`, `gho_`, `ghu_`,
+  // `ghs_`, `ghr_`, `github_pat_`), npm (`npm_`), AWS access key IDs
+  // (`AKIA`, `ASIA`), Slack (`xoxb-` and the other `xox?-` kinds), Stripe
+  // secret and restricted keys (`sk_live_`, `rk_test_` and so on), and
+  // Anthropic and OpenAI API keys (`sk-ant-`, `sk-proj-`).
+  /\b(?:gh[oprsu]_[A-Za-z\d]{36,255}|github_pat_\w{22,255}|npm_[A-Za-z\d]{36,255}|(?:AKIA|ASIA)[A-Z\d]{16}\b|xox[abeoprs]-[A-Za-z\d-]{10,255}|[rs]k_(?:live|test)_[A-Za-z\d]{16,255}|sk-(?:ant|proj)-[\w-]{20,16384})/g,
+
+  // Salesforce session IDs: the org ID, `!`, then the session secret. The org
+  // ID is kept.
+  /(?<=\b00D[A-Za-z\d]{12,15}!)[\w.]{20,16384}/g,
 
   // Heroku API tokens. No leading \b: a token right after an ANSI color code
   // (`\x1b[1mHRKU-…`) has no word boundary before it. Listed last so the
