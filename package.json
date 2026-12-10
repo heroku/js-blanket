@@ -59,7 +59,7 @@
     "build:esm": "rimraf dist/esm && tsc -p tsconfig.esm.json",
     "build": "pnpm run build:cjs && pnpm run build:esm",
     "test": "vitest run",
-    "test:watch": "vitest",
+    "test:watch": "vitest --allowOnly",
     "test:coverage": "vitest run --coverage",
     "prepare": "husky && pnpm run build",
     "lint": "eslint \"src/**/*.{js,ts}\"",
@@ -69,7 +69,7 @@
     "pretest": "pnpm run type-check",
     "pretest:coverage": "pnpm run type-check",
     "type-check": "tsc --noEmit -p tsconfig.json",
-    "check:exports": "pnpm run build && attw --pack --profile node16 && publint",
+    "check:exports": "pnpm run build && attw --pack --profile node16 && publint && node scripts/check-dist-loads.mjs",
     "lint-staged": "npx lint-staged",
     "check": "pnpm run format && pnpm run type-check && pnpm test"
   },

@@ -14,6 +14,12 @@ export default defineConfig({
       exclude: [...coverageConfigDefaults.exclude, 'src/**/*.test.ts'],
       reporter: ['text-summary', 'lcovonly'],
       reportsDirectory: './coverage',
+      thresholds: {
+        statements: 90,
+        branches: 90,
+        functions: 90,
+        lines: 90,
+      },
     },
   },
 });
