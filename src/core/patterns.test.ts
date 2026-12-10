@@ -276,6 +276,9 @@ describe('CREDENTIAL_PATTERNS', () => {
         'Bearer tokens expire after eight hours',
         'BASIC PLAN',
         'BEARER TOKEN REQUIRED',
+        'BASIC AUTHENTICATION FAILED',
+        'BEARER AUTHENTICATION REQUIRED',
+        'Bearer AUTHENTICATION',
       ]) {
         expect(scrub(text)).to.equal(text);
       }
@@ -333,6 +336,184 @@ describe('CREDENTIAL_PATTERNS', () => {
     });
   });
 
+  describe('Cookie, X-Api-Key and Heroku-Two-Factor-Code values', () => {
+    it('scrubs the whole header value', () => {
+      expect(
+        scrub(
+          'Cookie: heroku_session=1; heroku_user_session=abc123\nAccept: */*'
+        )
+      ).to.equal('Cookie: [SCRUBBED]\nAccept: */*');
+      expect(scrub('Set-Cookie: sid=s%3Aabc123; Path=/; HttpOnly')).to.equal(
+        'Set-Cookie: [SCRUBBED]'
+      );
+      expect(scrub('X-Api-Key: 0123456789abcdef')).to.equal(
+        'X-Api-Key: [SCRUBBED]'
+      );
+      expect(scrub('Heroku-Two-Factor-Code: 123456')).to.equal(
+        'Heroku-Two-Factor-Code: [SCRUBBED]'
+      );
+    });
+
+    it('scrubs JSON and object-literal values', () => {
+      expect(scrub('{"cookie":"sid=abc; user=1","accept":"*/*"}')).to.equal(
+        '{"cookie":"[SCRUBBED]","accept":"*/*"}'
+      );
+      expect(scrub("{ 'x-api-key': 'abc123', accept: '*/*' }")).to.equal(
+        "{ 'x-api-key': '[SCRUBBED]', accept: '*/*' }"
+      );
+    });
+
+    it('scrubs a Set-Cookie array as Node gives it', () => {
+      expect(
+        scrub(
+          "{ 'set-cookie': [ 'sid=abc; Path=/', 'csrf=def' ], vary: 'Accept' }"
+        )
+      ).to.equal("{ 'set-cookie': [[SCRUBBED]], vary: 'Accept' }");
+      expect(scrub('{"set-cookie":["sid=abc"],"vary":"Accept"}')).to.equal(
+        '{"set-cookie":[[SCRUBBED]],"vary":"Accept"}'
+      );
+    });
+
+    it('leaves other uses of the words alone', () => {
+      for (const text of [
+        'cookies are disabled',
+        'the cookie was not set',
+        'set an api key with --api-key',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+  });
+
+  describe('query and form parameters', () => {
+    it('scrubs secret parameters in a URL', () => {
+      expect(
+        scrub(
+          'GET https://api.example.com/cb?code=abc&access_token=s3cr3t&state=x'
+        )
+      ).to.equal(
+        'GET https://api.example.com/cb?code=abc&access_token=[SCRUBBED]&state=x'
+      );
+      expect(
+        scrub('redirect to https://app.example.com/#id_token=abc.def')
+      ).to.equal('redirect to https://app.example.com/#id_token=[SCRUBBED]');
+      expect(
+        scrub('see https://x.blob.core.windows.net/c/f?sv=2024&sig=abc%2Bdef')
+      ).to.equal(
+        'see https://x.blob.core.windows.net/c/f?sv=2024&sig=[SCRUBBED]'
+      );
+    });
+
+    it('scrubs a presigned S3 URL', () => {
+      expect(
+        scrub(
+          'https://s3.amazonaws.com/b/slug.tgz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=ID%2F20261210%2Fus-east-1%2Fs3&X-Amz-Security-Token=FwoGZXIvYXdz&X-Amz-SignedHeaders=host&X-Amz-Signature=abc123'
+        )
+      ).to.equal(
+        'https://s3.amazonaws.com/b/slug.tgz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[SCRUBBED]&X-Amz-Security-Token=[SCRUBBED]&X-Amz-SignedHeaders=host&X-Amz-Signature=[SCRUBBED]'
+      );
+    });
+
+    it('scrubs secret parameters in a form body', () => {
+      expect(
+        scrub(
+          'grant_type=password&username=u&password=hunter2&client_secret=abc'
+        )
+      ).to.equal(
+        'grant_type=password&username=u&password=[SCRUBBED]&client_secret=[SCRUBBED]'
+      );
+      expect(scrub('user%5Bpassword%5D=hunter2&user%5Bemail%5D=a')).to.equal(
+        'user%5Bpassword%5D=[SCRUBBED]&user%5Bemail%5D=a'
+      );
+    });
+
+    it('leaves other parameters and prose alone', () => {
+      for (const text of [
+        'https://api.heroku.com/apps?page=2&sort=name',
+        'export DATABASE_PASSWORD=hunter2',
+        'the token=value form is deprecated',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+  });
+
+  describe('JSON Web Tokens', () => {
+    it('scrubs a signed JWT', () => {
+      expect(
+        scrub(
+          'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk expired'
+        )
+      ).to.equal('jwt [SCRUBBED] expired');
+    });
+
+    it('scrubs an unsigned JWT', () => {
+      expect(
+        scrub('jwt eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0. expired')
+      ).to.equal('jwt [SCRUBBED] expired');
+    });
+
+    it('leaves a lone base64 JSON object alone', () => {
+      const text = 'header eyJhbGciOiJIUzI1NiJ9 only';
+      expect(scrub(text)).to.equal(text);
+    });
+  });
+
+  describe('third-party tokens', () => {
+    const alnum36 = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789';
+
+    it('scrubs tokens with a known prefix', () => {
+      // These are all fake, made-up values in each provider's token format, not real credentials.
+      for (const token of [
+        // Fake GitHub tokens
+        `ghp_${alnum36}`,
+        `gho_${alnum36}`,
+        `ghs_${alnum36}`,
+        `github_pat_11ABCDEFG0123456789_${alnum36}`,
+        // Fake npm token
+        `npm_${alnum36}`,
+        // AWS's documented example access key IDs
+        'AKIAIOSFODNN7EXAMPLE',
+        'ASIAIOSFODNN7EXAMPLE',
+        // Fake Slack tokens
+        'xoxb-123456789012-1234567890123-AbCdEfGhIjKlMnOp',
+        'xoxp-123456789012-abcdefABCDEF',
+        // Fake Stripe keys
+        'sk_live_51HabcdefghijklmnopqrstuvWXYZ',
+        'rk_test_51HabcdefghijklmnopqrstuvWXYZ',
+        // Fake Anthropic and OpenAI keys
+        'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789',
+        'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789',
+      ]) {
+        expect(scrub(`token ${token} leaked`), token).to.equal(
+          'token [SCRUBBED] leaked'
+        );
+      }
+    });
+
+    it('keeps the org ID of a Salesforce session ID', () => {
+      expect(
+        scrub(
+          'sid 00D5g000004XyZ1!AQ4AQFzExample_SessionId.abcdefghijklmnopqrstuvwxyz0123456789 rejected'
+        )
+      ).to.equal('sid 00D5g000004XyZ1![SCRUBBED] rejected');
+    });
+
+    it('leaves near misses alone', () => {
+      for (const text of [
+        'npm_config_registry=https://registry.npmjs.org/',
+        'npm_package_version is set',
+        'ghp_short',
+        'AKIA1234',
+        'task_live_abcdefghijklmnopqrstuvwxyz',
+        'sk-learn is a Python library',
+        'org 00D5g000004XyZ1 has no session',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+  });
+
   it('stays fast on long input', () => {
     const inputs = [
       'a.'.repeat(100_000),
@@ -350,10 +531,75 @@ describe('CREDENTIAL_PATTERNS', () => {
       `-----BEGIN PRIVATE KEY-----${'-'.repeat(200_000)}`,
       ('-----BEGIN PRIVATE KEY-----' + 'a '.repeat(10_000)).repeat(50),
       '-----BEGIN PRIVATE KEY-----'.repeat(40_000),
+      'cookie: '.repeat(25_000),
+      `cookie: [${'a'.repeat(200_000)}`,
+      `cookie: "${'\\'.repeat(200_000)}`,
+      '?token='.repeat(25_000),
+      `?${'a'.repeat(200_000)}token=`,
+      `?token=${'a'.repeat(200_000)}`,
+      'eyJ'.repeat(70_000),
+      'eyJ-'.repeat(50_000),
+      `eyJa.${'eyJa.'.repeat(40_000)}`,
+      'ghp_'.repeat(50_000),
+      `sk-ant-${'-'.repeat(200_000)}`,
+      `00D${'a'.repeat(200_000)}!`,
+      '00Daaaaaaaaaaaa!'.repeat(12_000),
     ];
     for (const input of inputs) {
       const start = performance.now();
       scrub(input);
+      expect(performance.now() - start).to.be.lessThan(500);
+    }
+  });
+});
+
+describe('PII_PATTERNS', () => {
+  const pii = new Scrubber({ patterns: PII_PATTERNS });
+
+  function scrubPii(text: string): string {
+    return pii.scrub(text).data;
+  }
+
+  it('scrubs US phone numbers with separators', () => {
+    for (const phone of [
+      '555-123-4567',
+      '555.123.4567',
+      '(555) 123-4567',
+      '(555)123-4567',
+    ]) {
+      expect(scrubPii(`call ${phone} now`), phone).to.equal(
+        'call [SCRUBBED] now'
+      );
+    }
+  });
+
+  it('leaves ten digits with no separators alone', () => {
+    for (const text of ['unix ts 1765400000 in log', 'build id 2026121012']) {
+      expect(scrubPii(text)).to.equal(text);
+    }
+  });
+
+  it('scrubs email addresses', () => {
+    expect(scrubPii('contact bob.smith+cli@example.co.uk today')).to.equal(
+      'contact [SCRUBBED] today'
+    );
+  });
+
+  it('does not treat | as part of a top-level domain', () => {
+    const text = 'bob@example.c|m';
+    expect(scrubPii(text)).to.equal(text);
+  });
+
+  it('stays fast on long input', () => {
+    for (const input of [
+      'a.'.repeat(100_000),
+      'a@'.repeat(100_000),
+      `a@${'a.'.repeat(100_000)}`,
+      'eyJ-'.repeat(50_000),
+      '555-'.repeat(50_000),
+    ]) {
+      const start = performance.now();
+      scrubPii(input);
       expect(performance.now() - start).to.be.lessThan(500);
     }
   });

@@ -61,6 +61,20 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   /(?:redis|postgres(?:ql)?|mongo(?:db)?|mysql|memcached?|amqp|rabbitmq|clickhouse)[\w-]*_url/i,
   'database_url', // Config var whose value embeds credentials
   'connection_string', // Config var whose value embeds credentials
+  /config[-_]?vars/i, // An app's config vars: every value may be a secret
+
+  // Credentials, sessions and signatures. Substring matches like the base
+  // ones above: `credential` covers aws_credentials, `session` covers
+  // session_id, `nonce` covers any *_nonce, and so on.
+  'credential',
+  'nonce',
+  'saml', // SAMLRequest / SAMLResponse assertions
+  'session',
+  'signature',
+  /auth(?!or)/i, // auth, basic_auth, oauth, auth_header; not author/authority
+  /second[-_]?factor/i, // second_factor, secondFactor
+  /(?<![a-z])[ht]?otp/i, // otp, totp, hotp, otp_code; not rootPath/footprint
+  /(?<![a-z])sso/i, // sso, sso_url, x-sso-token; not processor/association
 ]);
 
 /**

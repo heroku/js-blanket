@@ -109,13 +109,18 @@ const result = scrubber.scrub(data);
 
 Two pattern presets are exported:
 
-- `PII_PATTERNS`: SSNs, email addresses, US phone numbers and JWTs.
+- `PII_PATTERNS`: SSNs, email addresses, US phone numbers and JWTs. A phone
+  number needs separators (`555-123-4567`, `(555) 123-4567`), so ten digits in a
+  row, which in logs are usually timestamps or IDs, are left alone.
 - `CREDENTIAL_PATTERNS`: credentials in free text, such as error messages and
-  log lines. Heroku API tokens (`HRKU-…`), `Authorization` header values,
-  `Bearer`/`Basic` credentials, the password in a URL, and PEM private keys.
-  Only the secret is replaced, so the surrounding text still reads. A credential
-  is replaced in full up to 16,384 characters, Node's default maximum HTTP
-  header size.
+  log lines. Heroku API tokens (`HRKU-…`); GitHub, npm, AWS access key ID,
+  Slack, Stripe, Anthropic, OpenAI and Salesforce session tokens; JWTs;
+  `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and
+  `Heroku-Two-Factor-Code` header values; `Bearer`/`Basic` credentials; the
+  password in a URL; secret query and form parameters such as `access_token=` or
+  `X-Amz-Signature=`; and PEM private keys. Only the secret is replaced, so the
+  surrounding text still reads. A credential is replaced in full up to 16,384
+  characters, Node's default maximum HTTP header size.
 
 ```typescript
 import { CREDENTIAL_PATTERNS, Scrubber } from '@heroku/js-blanket';
@@ -137,10 +142,15 @@ kept for Digest, Negotiate, NTLM, OAuth and Token.
 A PEM private key keeps its `-----BEGIN … PRIVATE KEY-----` line, and its body
 and END line are replaced. Certificates and public keys are left alone.
 
+A query or form parameter is replaced when its name contains `token`, `secret`,
+`password`, `passwd`, `api_key`, `signature` or `credential`, or is `sig`, and
+it follows `?`, `#`, `&` or `;` or starts the text. A `NAME=value` line
+elsewhere in prose is left alone.
+
 `CREDENTIAL_PATTERNS` matches a standalone `Bearer`/`Basic` value only when it
-looks like a credential, so prose like "Basic size dynos" is left alone. Legacy
-UUID-format Heroku tokens look like any other ID, so redact those by exact
-value.
+looks like a credential, so prose like "Basic size dynos" or "BEARER
+AUTHENTICATION REQUIRED" is left alone. Legacy UUID-format Heroku tokens look
+like any other ID, so redact those by exact value.
 
 ## Preset Field Lists
 

@@ -105,6 +105,47 @@ describe('js-blanket', () => {
     expect(result.data.password_confirmation).to.equal('[SCRUBBED]');
   });
 
+  it('scrubs config vars and credential, session, signature and second-factor keys via HEROKU_FIELDS', () => {
+    const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
+    const keys = [
+      'config_vars',
+      'configVars',
+      'aws_credentials',
+      'nonce',
+      'SAMLResponse',
+      'session_id',
+      'signature',
+      'auth',
+      'basic_auth',
+      'oauth',
+      'second_factor',
+      'secondFactor',
+      'otp',
+      'totp_code',
+      'sso_url',
+      'SSOSession',
+    ];
+    const { data } = scrubber.scrub(
+      Object.fromEntries(keys.map((key) => [key, 'secret']))
+    );
+    for (const key of keys) {
+      expect(data[key], key).to.equal('[SCRUBBED]');
+    }
+  });
+
+  it('leaves keys that only contain auth, otp or sso inside another word alone via HEROKU_FIELDS', () => {
+    const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
+    const input = {
+      author: 'Jo',
+      authority: 'ca',
+      rootPath: '/app',
+      footprint: 'small',
+      processor: 'arm64',
+      association: 'team',
+    };
+    expect(scrubber.scrub(input).data).to.deep.equal(input);
+  });
+
   it('provides PII_PATTERNS preset with common PII regex patterns', () => {
     expect(PII_PATTERNS).to.be.an('array');
     expect(PII_PATTERNS.length).to.be.greaterThan(0);
