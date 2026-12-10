@@ -411,6 +411,21 @@ describe('CREDENTIAL_PATTERNS', () => {
       }
     });
 
+    it('stops a cookie= parameter at whitespace or &', () => {
+      expect(scrub('?cookie=1&page=2&request_id=abc status=500')).to.equal(
+        '?cookie=[SCRUBBED]&page=2&request_id=abc status=500'
+      );
+      expect(scrub('set-cookie=none status=500 request_id=abc')).to.equal(
+        'set-cookie=[SCRUBBED] status=500 request_id=abc'
+      );
+      expect(scrub('cookie=sid=abc; csrf=def status=500')).to.equal(
+        'cookie=[SCRUBBED] status=500'
+      );
+      expect(scrub('cookie=[SCRUBBED] status=500')).to.equal(
+        'cookie=[SCRUBBED] status=500'
+      );
+    });
+
     it('leaves other uses of the words alone', () => {
       for (const text of [
         'cookies are disabled',
@@ -474,6 +489,29 @@ describe('CREDENTIAL_PATTERNS', () => {
     it('leaves parameters whose name only starts with a secret word alone', () => {
       const text = '?max_tokens=100&password_policy=strict&token_type=bearer';
       expect(scrub(text)).to.equal(text);
+    });
+
+    it('scrubs a form body inside other text', () => {
+      expect(scrub('request body: password=hunter2&user=u')).to.equal(
+        'request body: password=[SCRUBBED]&user=u'
+      );
+      expect(
+        scrub('{"body":"client_secret=abc&grant_type=client_credentials"}')
+      ).to.equal(
+        '{"body":"client_secret=[SCRUBBED]&grant_type=client_credentials"}'
+      );
+      expect(scrub('POST /token (refresh_token=abc&scope=x)')).to.equal(
+        'POST /token (refresh_token=[SCRUBBED]&scope=x)'
+      );
+    });
+
+    it('leaves a single parameter in other text alone', () => {
+      for (const text of [
+        '{"body":"password=hunter2"}',
+        'the password=x & y form',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
     });
 
     it('leaves other parameters and prose alone', () => {
@@ -600,6 +638,11 @@ describe('CREDENTIAL_PATTERNS', () => {
       '?token='.repeat(25_000),
       `?${'a'.repeat(200_000)}token=`,
       `?token=${'a'.repeat(200_000)}`,
+      ' token='.repeat(25_000),
+      ` token=${'a'.repeat(200_000)}`,
+      ` ${'a'.repeat(200_000)}token=`,
+      `cookie=${'; '.repeat(100_000)}`,
+      'cookie='.repeat(25_000),
       'eyJ'.repeat(70_000),
       'eyJ-'.repeat(50_000),
       'a-eyJ'.repeat(40_000),

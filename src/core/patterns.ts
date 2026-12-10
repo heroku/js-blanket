@@ -10,6 +10,13 @@ const JWT_SOURCE =
   '(?<=(?:^|[^\\w-])[\\w-]{0,64})eyJ[\\w-]+\\.eyJ[\\w-]+\\.[\\w-]*';
 
 /**
+ * The name and value of a secret query or form parameter, shared by the two
+ * parameter patterns in CREDENTIAL_PATTERNS.
+ */
+const SECRET_PARAM_NAME = String.raw`(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?)(?:\]|%5D)?|sig)`;
+const SECRET_PARAM_VALUE = String.raw`[^\s&#;"'\x60<>()[\]{}]{1,16384}`;
+
+/**
  * Regex patterns for detecting PII in string content
  */
 export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
@@ -42,9 +49,11 @@ export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
  * up to the end of the header value, since its credential can span several
  * parameters (`Digest username="u", response="…"`).
  *
- * Every quantifier is bounded, so the cost stays linear on long input. A
- * credential is matched up to 16,384 characters, Node's default maximum HTTP
- * header size, so any credential that fits in a header is replaced in full.
+ * The cost stays linear on long input. Every quantifier is bounded except the
+ * JWT segments, which keep the cost linear by limiting where a match can start
+ * (see JWT_SOURCE). A credential is matched up to 16,384 characters, Node's
+ * default maximum HTTP header size, so any credential that fits in a header is
+ * replaced in full.
  *
  * Standalone `Bearer`/`Basic` values, with the scheme written `Bearer`,
  * `bearer` or `BEARER` (likewise for Basic), are matched only when they look
@@ -108,7 +117,12 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // brackets and other patterns' replacements (`email=[SCRUBBED]`), so
   // stopping at those would leak the cookies after them. A value that is only
   // a replacement (`[SCRUBBED]`) is replaced with itself.
-  /(?<=\bcookie["']?\s{0,8}[:=]\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[]))(?:(?<==)"[^"\r\n]{0,16384}"|[^\r\n"]){0,16384}/gi,
+  /(?<=\bcookie["']?\s{0,8}:\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[]))(?:(?<==)"[^"\r\n]{0,16384}"|[^\r\n"]){0,16384}/gi,
+  // `cookie=` is a parameter or a logfmt field rather than a header, so its
+  // value stops at whitespace, `&` or `"`, and the rest of a log line
+  // (`set-cookie=none status=500 request_id=abc`) is kept. A space after `;`
+  // doesn't stop it, so `cookie=sid=abc; csrf=def` is replaced in full.
+  /(?<=\bcookie["']?\s{0,8}=\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[&]))(?:;[ \t]{1,8}|[^\s"&]){0,16384}/gi,
   /(?<=\b(?:x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8})(?![\s"'])(?:"[^"\r\n]{0,16384}"|[^\r\n"'()[\]<>{}&]){1,16384}/gi,
 
   // Standalone Bearer values. The two lookaheads skip values that are all
@@ -137,7 +151,20 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // `token_type`, are left alone. The name must start the text or follow `?`,
   // `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is left alone. The
   // value stops at the next separator, whitespace, quote or bracket.
-  /(?<=(?:^|[?#&;])(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?)(?:\]|%5D)?|sig)=)[^\s&#;"'`<>()[\]{}]{1,16384}/gi,
+  new RegExp(
+    `(?<=(?:^|[?#&;])${SECRET_PARAM_NAME}=)${SECRET_PARAM_VALUE}`,
+    'gi'
+  ),
+  // A form body inside other text (`request body: password=…&user=u`). After
+  // whitespace, a quote or `(`, a name counts as a parameter only when an `&`
+  // follows its value, so `the token=value form` and `DATABASE_PASSWORD=…` in
+  // prose are still left alone, and so is a body with a single parameter. The
+  // value can't hold any of those start characters, so each one is scanned at
+  // most once and the cost stays linear.
+  new RegExp(
+    `(?<=[\\s"'(]${SECRET_PARAM_NAME}=)${SECRET_PARAM_VALUE}(?=&)`,
+    'gi'
+  ),
 
   // JSON Web Tokens (see JWT_SOURCE).
   new RegExp(JWT_SOURCE, 'g'),

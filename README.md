@@ -145,12 +145,18 @@ and END line are replaced. Certificates and public keys are left alone.
 A query or form parameter is replaced when its name ends in `token`, `secret`,
 `secret_key`, `password`, `passwd`, `api_key`, `signature` or `credential`
 (`access_token`, `user[password]`, `X-Amz-Signature`), or is `sig`, and it
-follows `?`, `#`, `&` or `;` or starts the text. A name that only starts with
-one of those words, like `max_tokens` or `token_type`, is left alone, and so is
-a `NAME=value` line elsewhere in prose.
+follows `?`, `#`, `&` or `;` or starts the text. A form body inside other text
+(`request body: password=…&user=u`) is covered too: after whitespace, a quote or
+`(`, the parameter is replaced when an `&` follows its value. A name that only
+starts with one of those words, like `max_tokens` or `token_type`, is left
+alone, and so is a `NAME=value` elsewhere in prose. That includes a form body
+with a single parameter inside other text (`{"body":"password=…"}`), so redact a
+field like that with `fields` instead.
 
-An unquoted `Cookie` or `Set-Cookie` value is replaced to the end of the line,
-since a cookie value can contain quotes and brackets.
+An unquoted `Cookie: …` or `Set-Cookie: …` header value is replaced to the end
+of the line, since a cookie value can contain quotes and brackets. A `cookie=…`
+parameter or logfmt field stops at whitespace or `&`, so the rest of a log line
+is kept.
 
 `CREDENTIAL_PATTERNS` matches a standalone `Bearer`/`Basic` value only when it
 looks like a credential, so prose like "Basic size dynos" or "BEARER
