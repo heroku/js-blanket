@@ -1,4 +1,15 @@
 /**
+ * JSON Web Tokens, signed or not (`eyJ….eyJ….`), shared by PII_PATTERNS and
+ * CREDENTIAL_PATTERNS. A JWT can start a word or follow up to 64 word
+ * characters and dashes at the start of one (`Bearer-eyJ…`, `jwt_eyJ…`), so
+ * each run of word characters is scanned from at most a few dozen places and
+ * the cost stays linear on input like `eyJ-eyJ-…`. The segments are
+ * unbounded, so a JWT of any length is replaced in full.
+ */
+const JWT_SOURCE =
+  '(?<=(?:^|[^\\w-])[\\w-]{0,64})eyJ[\\w-]+\\.eyJ[\\w-]+\\.[\\w-]*';
+
+/**
  * Regex patterns for detecting PII in string content
  */
 export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
@@ -14,9 +25,8 @@ export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
   // far more often Unix timestamps or IDs.
   /(?:\(\d{3}\) ?|\b\d{3}[-.])\d{3}[-.]\d{4}\b/g,
 
-  // JWT tokens. A JWT can't start right after a word character or `-`, which
-  // keeps `eyJ-eyJ-…` from rescanning the same text from every `eyJ`.
-  /(?<![\w-])eyJ[\w-]{1,16384}\.eyJ[\w-]{1,16384}\.[\w-]{1,16384}\b/g,
+  // JSON Web Tokens (see JWT_SOURCE).
+  new RegExp(JWT_SOURCE, 'g'),
 ]);
 
 /**
@@ -85,13 +95,21 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // Cookie, Set-Cookie, X-Api-Key and Heroku-Two-Factor-Code values, in the
   // same three forms as Authorization. The whole value is replaced, so a
   // Cookie header with several cookies is replaced in full. One pattern per
-  // quoting style: double-quoted, single-quoted, an array of values (how Node
-  // gives Set-Cookie: `'set-cookie': [ 'sid=…; Path=/' ]`), and unquoted. The
-  // array comes before unquoted so neither matches the other's replacement.
+  // quoting style: double-quoted, single-quoted, an array of quoted values
+  // (how Node gives Set-Cookie: `'set-cookie': [ 'sid=…; Path=/' ]`), and
+  // unquoted. Each skips the others' replacements, so scrubbing twice gives
+  // the same text.
   /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8}")(?:\\.|[^"\\\r\n]){1,16384}/gi,
   /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8}')(?:\\.|[^'\\\r\n]){1,16384}/gi,
-  /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8}\[)[^\]]{1,16384}/gi,
-  /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8})(?![\s"'])(?:"[^"\r\n]{0,16384}"|[^\r\n"'()[\]<>{}&]){1,16384}/gi,
+  /(?<=\b(?:cookie|x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8}\[)(?=\s{0,8}["'])[^\]]{1,16384}/gi,
+  // An unquoted Cookie or Set-Cookie value runs to the end of the line, or to
+  // a `"` that doesn't start a quoted cookie value (`sid="…"`), since that
+  // ends the JSON string the header is in. Cookie values can hold quotes,
+  // brackets and other patterns' replacements (`email=[SCRUBBED]`), so
+  // stopping at those would leak the cookies after them. A value that is only
+  // a replacement (`[SCRUBBED]`) is replaced with itself.
+  /(?<=\bcookie["']?\s{0,8}[:=]\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[]))(?:(?<==)"[^"\r\n]{0,16384}"|[^\r\n"]){0,16384}/gi,
+  /(?<=\b(?:x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8})(?![\s"'])(?:"[^"\r\n]{0,16384}"|[^\r\n"'()[\]<>{}&]){1,16384}/gi,
 
   // Standalone Bearer values. The two lookaheads skip values that are all
   // lowercase or all uppercase letters after the first character, which are
@@ -111,17 +129,18 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // `@` costs one pass rather than 4,096 characters per URL.
   /(?<=\b[a-z][\d+.a-z-]{0,31}:\/\/)[^\s/?#@:]{0,256}:(?:(?!:\/\/)[^\s"'<>]){0,4096}(?=@)/gi,
 
-  // The value of a query, fragment or form parameter whose name contains
-  // token, secret, password, passwd, api key, signature or credential, or is
-  // `sig`: `?access_token=…`, `#id_token=…`, `&X-Amz-Signature=…`, or a form
-  // body `password=…&user=…`. The name must start the text or follow `?`, `#`,
-  // `&` or `;`, so `DATABASE_PASSWORD=…` in prose is left alone. The value
-  // stops at the next separator, whitespace, quote or bracket.
-  /(?<=(?:^|[?#&;])(?:[\w.%[\]-]{0,64}(?:token|secret|passw(?:or)?d|api[-_]?key|signature|credential)[\w.%[\]-]{0,64}|sig)=)[^\s&#;"'`<>()[\]{}]{1,16384}/gi,
+  // The value of a query, fragment or form parameter whose name ends in
+  // token, secret, secret key, password, passwd, password confirmation, api
+  // key, signature or credential, or is `sig`: `?access_token=…`,
+  // `#id_token=…`, `&X-Amz-Signature=…`, `user[password]=…`, or a form body
+  // `password=…&user=…`. Names that only start with one, like `max_tokens` or
+  // `token_type`, are left alone. The name must start the text or follow `?`,
+  // `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is left alone. The
+  // value stops at the next separator, whitespace, quote or bracket.
+  /(?<=(?:^|[?#&;])(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?)(?:\]|%5D)?|sig)=)[^\s&#;"'`<>()[\]{}]{1,16384}/gi,
 
-  // JSON Web Tokens, signed or not (`eyJ….eyJ….`). As in PII_PATTERNS, not
-  // right after a word character or `-`, so the cost stays linear.
-  /(?<![\w-])eyJ[\w-]{1,16384}\.eyJ[\w-]{1,16384}\.[\w-]{0,16384}/g,
+  // JSON Web Tokens (see JWT_SOURCE).
+  new RegExp(JWT_SOURCE, 'g'),
 
   // Third-party tokens with a known prefix: GitHub (`ghp_`, `gho_`, `ghu_`,
   // `ghs_`, `ghr_`, `github_pat_`), npm (`npm_`), AWS access key IDs

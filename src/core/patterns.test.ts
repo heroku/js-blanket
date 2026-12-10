@@ -374,6 +374,43 @@ describe('CREDENTIAL_PATTERNS', () => {
       );
     });
 
+    it('scrubs the rest of an unquoted Cookie value after quotes and brackets', () => {
+      expect(scrub("Cookie: a=b; x='y'; session=s3cr3t\nAccept: */*")).to.equal(
+        'Cookie: [SCRUBBED]\nAccept: */*'
+      );
+      expect(scrub('Cookie: a="x y"; session=s3cr3t')).to.equal(
+        'Cookie: [SCRUBBED]'
+      );
+      expect(
+        scrub('{"msg":"sent Cookie: sid=abc; x=1","level":"info"}')
+      ).to.equal('{"msg":"sent Cookie: [SCRUBBED]","level":"info"}');
+    });
+
+    it('gives the same text when scrubbed twice', () => {
+      for (const text of [
+        'Cookie: sid=abc; user=1',
+        'Set-Cookie: sid=abc; Path=/',
+        '{"cookie":"sid=abc"}',
+        "{ 'set-cookie': [ 'sid=abc; Path=/', 'csrf=def' ], vary: 'Accept' }",
+        'X-Api-Key: 0123456789abcdef',
+      ]) {
+        const once = scrub(text);
+        expect(scrub(once), text).to.equal(once);
+      }
+    });
+
+    it('scrubs a Cookie value in full with either preset first', () => {
+      const text = 'Cookie: email=jo@example.com; heroku_session=s3cr3t';
+      for (const patterns of [
+        [...CREDENTIAL_PATTERNS, ...PII_PATTERNS],
+        [...PII_PATTERNS, ...CREDENTIAL_PATTERNS],
+      ]) {
+        expect(new Scrubber({ patterns }).scrub(text).data).to.equal(
+          'Cookie: [SCRUBBED]'
+        );
+      }
+    });
+
     it('leaves other uses of the words alone', () => {
       for (const text of [
         'cookies are disabled',
@@ -425,6 +462,18 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(scrub('user%5Bpassword%5D=hunter2&user%5Bemail%5D=a')).to.equal(
         'user%5Bpassword%5D=[SCRUBBED]&user%5Bemail%5D=a'
       );
+      expect(
+        scrub(
+          'user[password]=a&password_confirmation=b&aws_secret_access_key=c'
+        )
+      ).to.equal(
+        'user[password]=[SCRUBBED]&password_confirmation=[SCRUBBED]&aws_secret_access_key=[SCRUBBED]'
+      );
+    });
+
+    it('leaves parameters whose name only starts with a secret word alone', () => {
+      const text = '?max_tokens=100&password_policy=strict&token_type=bearer';
+      expect(scrub(text)).to.equal(text);
     });
 
     it('leaves other parameters and prose alone', () => {
@@ -451,6 +500,18 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(
         scrub('jwt eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0. expired')
       ).to.equal('jwt [SCRUBBED] expired');
+    });
+
+    it('scrubs a JWT after a hyphenated prefix', () => {
+      expect(
+        scrub('sent Bearer-eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln now')
+      ).to.equal('sent Bearer-[SCRUBBED] now');
+    });
+
+    it('scrubs a JWT with a segment longer than 16,384 characters in full', () => {
+      expect(scrub(`jwt eyJ${'a'.repeat(20_000)}.eyJb.c2ln end`)).to.equal(
+        'jwt [SCRUBBED] end'
+      );
     });
 
     it('leaves a lone base64 JSON object alone', () => {
@@ -533,13 +594,17 @@ describe('CREDENTIAL_PATTERNS', () => {
       '-----BEGIN PRIVATE KEY-----'.repeat(40_000),
       'cookie: '.repeat(25_000),
       `cookie: [${'a'.repeat(200_000)}`,
+      `cookie: [${' '.repeat(200_000)}`,
+      `cookie: ${'="a'.repeat(70_000)}`,
       `cookie: "${'\\'.repeat(200_000)}`,
       '?token='.repeat(25_000),
       `?${'a'.repeat(200_000)}token=`,
       `?token=${'a'.repeat(200_000)}`,
       'eyJ'.repeat(70_000),
       'eyJ-'.repeat(50_000),
+      'a-eyJ'.repeat(40_000),
       `eyJa.${'eyJa.'.repeat(40_000)}`,
+      `eyJ${'a'.repeat(200_000)}.eyJ${'a'.repeat(200_000)}`,
       'ghp_'.repeat(50_000),
       `sk-ant-${'-'.repeat(200_000)}`,
       `00D${'a'.repeat(200_000)}!`,
@@ -582,6 +647,15 @@ describe('PII_PATTERNS', () => {
   it('scrubs email addresses', () => {
     expect(scrubPii('contact bob.smith+cli@example.co.uk today')).to.equal(
       'contact [SCRUBBED] today'
+    );
+  });
+
+  it('scrubs JWTs, including after a hyphenated prefix and with long segments', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln';
+    expect(scrubPii(`jwt ${jwt} end`)).to.equal('jwt [SCRUBBED] end');
+    expect(scrubPii(`Bearer-${jwt} end`)).to.equal('Bearer-[SCRUBBED] end');
+    expect(scrubPii(`jwt eyJ${'a'.repeat(20_000)}.eyJb.c2ln end`)).to.equal(
+      'jwt [SCRUBBED] end'
     );
   });
 

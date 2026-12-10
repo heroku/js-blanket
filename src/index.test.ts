@@ -124,6 +124,27 @@ describe('js-blanket', () => {
       'totp_code',
       'sso_url',
       'SSOSession',
+      // camelCase and SCREAMING_SNAKE keys, and the Heroku keys these cover
+      'userOtp',
+      'smsOtp',
+      'otpCode',
+      'basicAuth',
+      'OAuth',
+      'sessionId',
+      'X-Amz-Signature',
+      'X-Hub-Signature-256',
+      'AWS_CREDENTIALS',
+      'heroku_session_nonce',
+      'postgres_session_nonce',
+      'heroku_user_session',
+      'www-sso-session',
+      'x-addon-sso',
+      'client_assertion',
+      'SAMLAssertion',
+      'X-Access-Key',
+      'signingKey',
+      'ENCRYPTION_KEY',
+      'rails_master_key',
     ];
     const { data } = scrubber.scrub(
       Object.fromEntries(keys.map((key) => [key, 'secret']))
@@ -142,6 +163,32 @@ describe('js-blanket', () => {
       footprint: 'small',
       processor: 'arm64',
       association: 'team',
+    };
+    expect(scrubber.scrub(input).data).to.deep.equal(input);
+  });
+
+  it('leaves keys about a credential, session or signature visible via HEROKU_FIELDS', () => {
+    const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
+    // Keys whose last word is not the secret word, such as the
+    // credential_operation and credential_store tags heroku-cli-command sends.
+    const input = {
+      credential_operation: 'login',
+      credential_store: 'keychain',
+      credentialsCount: 2,
+      isAuthenticated: true,
+      authMethod: 'browser',
+      oauth_scope: 'global',
+      sessionCount: 3,
+      signatureAlgorithm: 'sha256',
+      config_vars_count: 12,
+      noncey: 'x',
+      isSSOEnabled: false,
+      otp_enabled: true,
+      aws_access_key_id: 'id',
+      cache_key: 'apps/1',
+      primary_key: 'id',
+      public_key: 'ssh-ed25519 AAAA',
+      assertionCount: 4,
     };
     expect(scrubber.scrub(input).data).to.deep.equal(input);
   });

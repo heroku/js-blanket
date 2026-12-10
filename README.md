@@ -142,15 +142,25 @@ kept for Digest, Negotiate, NTLM, OAuth and Token.
 A PEM private key keeps its `-----BEGIN … PRIVATE KEY-----` line, and its body
 and END line are replaced. Certificates and public keys are left alone.
 
-A query or form parameter is replaced when its name contains `token`, `secret`,
-`password`, `passwd`, `api_key`, `signature` or `credential`, or is `sig`, and
-it follows `?`, `#`, `&` or `;` or starts the text. A `NAME=value` line
-elsewhere in prose is left alone.
+A query or form parameter is replaced when its name ends in `token`, `secret`,
+`secret_key`, `password`, `passwd`, `api_key`, `signature` or `credential`
+(`access_token`, `user[password]`, `X-Amz-Signature`), or is `sig`, and it
+follows `?`, `#`, `&` or `;` or starts the text. A name that only starts with
+one of those words, like `max_tokens` or `token_type`, is left alone, and so is
+a `NAME=value` line elsewhere in prose.
+
+An unquoted `Cookie` or `Set-Cookie` value is replaced to the end of the line,
+since a cookie value can contain quotes and brackets.
 
 `CREDENTIAL_PATTERNS` matches a standalone `Bearer`/`Basic` value only when it
 looks like a credential, so prose like "Basic size dynos" or "BEARER
 AUTHENTICATION REQUIRED" is left alone. Legacy UUID-format Heroku tokens look
 like any other ID, so redact those by exact value.
+
+When you use both presets, put `CREDENTIAL_PATTERNS` first:
+`[...CREDENTIAL_PATTERNS, ...PII_PATTERNS]`. Patterns run in order, so a
+credential pattern then sees the whole header or token rather than one with part
+of it already replaced.
 
 ## Preset Field Lists
 
@@ -179,6 +189,19 @@ const scrubber = new Scrubber({
   fields: [...HEROKU_FIELDS, ...GDPR_FIELDS, ...PCI_FIELDS],
 });
 ```
+
+Most `HEROKU_FIELDS` entries match any key that contains them, in any case, so
+`token` covers `access_token` and `oauth_token`. Credential, session, nonce,
+signature, SAML, assertion, auth, OTP, SSO, second-factor and config-var keys
+match only when that word is the last word of the key, optionally followed by a
+qualifier such as `id`, `code` or `url`. The key then names the secret itself:
+`aws_credentials`, `session_id`, `basicAuth`, `userOtp` and `sso_url` are
+scrubbed, while `credential_store`, `sessionCount`, `isAuthenticated`,
+`isSSOEnabled` and `config_vars_count` are left visible. The word has to start a
+word in the key, so `author`, `rootPath` and `processor` are left alone. Keys
+ending in `access_key`, `signing_key`, `encryption_key` or `master_key` match
+the same way. `key` on its own isn't listed, since it would also cover
+`cache_key`, `primary_key` and `public_key`.
 
 ## Code Quality and Testing
 
