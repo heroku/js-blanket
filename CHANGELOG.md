@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.4.1...js-blanket-v1.5.0) (2026-12-11)
+
+
+### Features
+
+* **patterns:** scrub more credential formats and fix PII over-matching ([#79](https://github.com/heroku/js-blanket/issues/79)) ([43790f0](https://github.com/heroku/js-blanket/commit/43790f0d08fe297cf1db4a5f4c01469a580466fb))
+
 ## [1.4.1](https://github.com/heroku/js-blanket/compare/js-blanket-v1.4.0...js-blanket-v1.4.1) (2026-12-10)
 
 
