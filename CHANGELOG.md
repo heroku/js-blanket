@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.5.0...js-blanket-v1.6.0) (2026-12-16)
+
+
+### Features
+
+* add an errors option that keeps and scrubs the text of Error values ([#92](https://github.com/heroku/js-blanket/issues/92)) ([5aa32dc](https://github.com/heroku/js-blanket/commit/5aa32dcb3fdc2e4198d594b5bbb2d37a2c520526))
+* redact camelCase connection URL and JWT keys, and stop re-counting scrubbed text ([#91](https://github.com/heroku/js-blanket/issues/91)) ([2db2f5e](https://github.com/heroku/js-blanket/commit/2db2f5e26b1237a0c16654ac19fc2ce6e282d131))
+
 ## [1.5.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.4.1...js-blanket-v1.5.0) (2026-12-11)
 
 
