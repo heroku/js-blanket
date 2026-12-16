@@ -339,22 +339,50 @@ export class Scrubber {
   }
 
   /**
-   * Check if object tree contains any toJSON methods (F7)
+   * Whether to copy the value with manualClone instead of JSON: when, within
+   * maxDepth, it has a toJSON method (F7), a getter that throws, or a loop, or
+   * when it shares its parts so much that writing it out in full would pass
+   * MAX_EXPANDED_VALUES. manualClone keeps shared parts shared, and
+   * scrubObject then marks each repeat `[Circular Reference]`, as it does a
+   * loop. Each object is counted once for each depth it's found at, so this
+   * doesn't grow with the sharing.
    */
-  private containsToJSON(obj: unknown, depth = 0): boolean {
-    if (depth > 10 || obj === null || typeof obj !== 'object') {
-      return false;
-    }
+  private needsManualClone(obj: unknown): boolean {
+    const { maxDepth } = this.config;
+    // By object, then by depth: scrubObject truncates past maxDepth, so the
+    // same object counts for less the deeper it's found.
+    const sizes = new Map<object, Map<number, number>>();
+    const ancestors = new Set<object>();
+    const size = (value: unknown, depth: number): number => {
+      if (value === null || typeof value !== 'object' || depth > maxDepth) {
+        return 1;
+      }
+      if (ancestors.has(value) || this.hasToJSON(value)) {
+        return Infinity;
+      }
+      const known = sizes.get(value)?.get(depth);
+      if (known !== undefined) {
+        return known;
+      }
+      ancestors.add(value);
+      let total = 1;
+      for (const item of Object.values(value)) {
+        total += size(item, depth + 1);
+        if (total > MAX_EXPANDED_VALUES) {
+          break;
+        }
+      }
+      ancestors.delete(value);
+      let byDepth = sizes.get(value);
+      if (!byDepth) {
+        byDepth = new Map();
+        sizes.set(value, byDepth);
+      }
+      byDepth.set(depth, total);
+      return total;
+    };
     try {
-      if (this.hasToJSON(obj)) {
-        return true;
-      }
-      if (Array.isArray(obj)) {
-        return obj.some((item) => this.containsToJSON(item, depth + 1));
-      }
-      return Object.values(obj).some((val) =>
-        this.containsToJSON(val, depth + 1)
-      );
+      return size(obj, 0) > MAX_EXPANDED_VALUES;
     } catch {
       // A getter threw. The manual clone reads each property safely.
       return true;
@@ -403,8 +431,7 @@ export class Scrubber {
   }
 
   private deepClone<T>(obj: T): T {
-    // F7: Skip JSON.stringify if any object has toJSON to prevent code execution
-    if (this.containsToJSON(obj)) {
+    if (this.needsManualClone(obj)) {
       return this.manualClone(obj);
     }
 
@@ -418,6 +445,11 @@ export class Scrubber {
   }
 }
 
+/**
+ * How many values a value can have, written out in full, before it's copied
+ * with its shared parts kept shared.
+ */
+const MAX_EXPANDED_VALUES = 100_000;
 /** How many items of an Error's `errors` list are kept. */
 const MAX_ERRORS = 100;
 /** How many Errors one scrub converts; later ones become a marker. */

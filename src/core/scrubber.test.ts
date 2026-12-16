@@ -223,6 +223,52 @@ describe('Scrubber', () => {
       expect(data.self).to.equal('[Circular Reference]');
       expect(data.nested.parent).to.equal('[Circular Reference]');
     });
+
+    it('copies an object that appears twice in full', () => {
+      const shared = { name: 'shared', password: 'secret' };
+      const { data } = new Scrubber({ fields: ['password'] }).scrub({
+        a: shared,
+        b: shared,
+      }) as any;
+
+      expect(data.a).to.deep.equal({ name: 'shared', password: '[SCRUBBED]' });
+      expect(data.b).to.deep.equal(data.a);
+    });
+
+    it('marks repeats when writing every one out would be too much', () => {
+      const build = (levels: number, width: number) => {
+        let next: Record<string, unknown> = { password: 'secret' };
+        for (let i = 0; i < levels; i++) {
+          const level: Record<string, unknown> = {};
+          for (let k = 0; k < width; k++) {
+            level[`k${k}`] = next;
+          }
+          next = level;
+        }
+        return next;
+      };
+
+      for (const input of [build(22, 2), build(4, 60)]) {
+        const started = performance.now();
+        const { data } = new Scrubber({ fields: ['password'] }).scrub(input);
+        const elapsed = performance.now() - started;
+        const json = JSON.stringify(data);
+
+        expect(json).to.include('[Circular Reference]');
+        expect(json).to.include('"password":"[SCRUBBED]"');
+        expect(json).not.to.include('secret');
+        expect(elapsed).to.be.below(1000);
+      }
+    });
+
+    it('truncates a value thousands of levels deep without overflowing', () => {
+      let input: Record<string, unknown> = { leaf: 1 };
+      for (let i = 0; i < 5000; i++) {
+        input = { next: input };
+      }
+
+      expect(() => new Scrubber({}).scrub(input)).not.to.throw();
+    });
   });
 
   describe('Combined modes', () => {

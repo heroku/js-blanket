@@ -12,7 +12,9 @@ service.
 
 - **Deep Object Traversal**: Handles nested objects, arrays, and circular
   references safely. A property whose getter throws is left out, and an array
-  item whose getter throws becomes `undefined`.
+  item whose getter throws becomes `undefined`. An object that appears more than
+  once is copied in full each time, unless writing out every copy would pass
+  100,000 values; then each repeat becomes `[Circular Reference]`.
 - **Multiple Scrubbing Modes**: Field-based, path-based, and pattern-based
   scrubbing
 - **Immutable Operations**: Never modifies input data - always returns new
