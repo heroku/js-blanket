@@ -478,4 +478,412 @@ describe('Scrubber', () => {
       expect(data.list?.[1]).to.equal('[Circular Reference]');
     });
   });
+
+  describe('Error values', () => {
+    const firstLine = (stack: unknown) => String(stack).split('\n')[0];
+
+    it('keeps only own enumerable properties of an Error by default', () => {
+      const err = Object.assign(new Error('s3cr3t /Users/jdoe/x'), {
+        code: 'E1',
+      });
+      const input = { err, plain: new Error('x') };
+
+      for (const config of [{}, { errors: false }]) {
+        expect(new Scrubber(config).scrub(input)).to.deep.equal({
+          data: { err: { code: 'E1' }, plain: {} },
+          scrubbed: false,
+          scrubbedPaths: [],
+        });
+      }
+    });
+
+    it('keeps the text of Errors when errors is on', () => {
+      const { data } = new Scrubber({ errors: true }).scrub({
+        err: new Error('kept'),
+      });
+
+      expect((data as any).err.message).to.equal('kept');
+    });
+
+    it('keeps Errors as in 1.x when recursive is off', () => {
+      const result = new Scrubber({
+        errors: true,
+        recursive: false,
+        patterns: [/s3cr3t/g],
+      }).scrub({ err: new Error('s3cr3t', { cause: new Error('s3cr3t') }) });
+
+      expect(result).to.deep.equal({
+        data: { err: {} },
+        scrubbed: false,
+        scrubbedPaths: [],
+      });
+    });
+
+    it('leaves out paths inside a value that is replaced whole', () => {
+      const result = new Scrubber({ errors: true, fields: ['token'] }).scrub({
+        token: { e: new Error('/Users/jdoe/x') },
+        list: [new Error('/Users/jdoe/y')],
+      });
+      const data = result.data as any;
+
+      expect(data.token).to.equal('[SCRUBBED]');
+      expect(data.list[0].message).to.equal('/Users/[SCRUBBED]/y');
+      expect(result.scrubbedPaths).to.have.members([
+        'token',
+        'list[0].message',
+        'list[0].stack',
+      ]);
+    });
+
+    it('keeps an Error at maxDepth as in 1.x instead of throwing', () => {
+      const input = { a: { b: new Error('deep') } };
+
+      expect(
+        new Scrubber({
+          errors: true,
+          maxDepth: 2,
+          maxDepthBehavior: 'throw',
+        }).scrub(input).data
+      ).to.deep.equal({ a: { b: {} } });
+      expect(
+        (new Scrubber({ errors: true, maxDepth: 3 }).scrub(input).data as any).a
+          .b.message
+      ).to.equal('deep');
+    });
+
+    it('converts at most 1,000 Errors in one call', () => {
+      let err: Error = new Error('leaf');
+      for (let i = 0; i < 3; i++) {
+        err = new AggregateError(Array(100).fill(err), `level ${i}`);
+      }
+      const started = performance.now();
+      const { data } = new Scrubber({ errors: true }).scrub(err);
+      const elapsed = performance.now() - started;
+      const json = JSON.stringify(data);
+
+      expect(json.match(/"name":/g)).to.have.length(1000);
+      expect(json).to.include('[MAX_ERRORS_EXCEEDED]');
+      expect(elapsed).to.be.below(2000);
+    });
+
+    it('keeps name, message, stack and own properties, and scrubs them', () => {
+      const err = Object.assign(new TypeError('bad s3cr3t value'), {
+        code: 'E_BAD',
+        token: 'abc',
+      });
+      const result = new Scrubber({
+        errors: true,
+        fields: ['token'],
+        patterns: [/s3cr3t/g],
+      }).scrub({ lastError: err });
+      const data = result.data as any;
+
+      expect(data.lastError.name).to.equal('TypeError');
+      expect(data.lastError.message).to.equal('bad [SCRUBBED] value');
+      expect(firstLine(data.lastError.stack)).to.equal(
+        'TypeError: bad [SCRUBBED] value'
+      );
+      expect(data.lastError.code).to.equal('E_BAD');
+      expect(data.lastError.token).to.equal('[SCRUBBED]');
+      expect(result.scrubbedPaths).to.have.members([
+        'lastError.message',
+        'lastError.stack',
+        'lastError.token',
+      ]);
+    });
+
+    it('converts an Error passed to scrub itself, or inside an array', () => {
+      const scrubber = new Scrubber({ errors: true });
+      const top = scrubber.scrub(new Error('top')).data as any;
+      const list = scrubber.scrub([new Error('item')]).data as any;
+
+      expect(top.message).to.equal('top');
+      expect(list[0].message).to.equal('item');
+    });
+
+    it('follows cause, scrubbing a cause that is not an Error', () => {
+      const err = new Error('outer', {
+        cause: new Error('inner', { cause: { password: 'pw', note: 'kept' } }),
+      });
+      const { data } = new Scrubber({
+        errors: true,
+        fields: ['password'],
+      }).scrub(err) as any;
+
+      expect(data.cause.message).to.equal('inner');
+      expect(data.cause.cause).to.deep.equal({
+        password: '[SCRUBBED]',
+        note: 'kept',
+      });
+    });
+
+    it('keeps the items of an AggregateError, Errors or not', () => {
+      const err = new AggregateError([new Error('a'), 'b'], 'all failed');
+      const { data } = new Scrubber({ errors: true }).scrub(err) as any;
+
+      expect(data.name).to.equal('AggregateError');
+      expect(data.errors[0].message).to.equal('a');
+      expect(data.errors[1]).to.equal('b');
+    });
+
+    it('keeps the first 100 items of an errors list and marks the rest', () => {
+      const items = Array.from({ length: 150 }, (_, i) => new Error(`e${i}`));
+      const { data } = new Scrubber({ errors: true }).scrub(
+        new AggregateError(items, 'many')
+      ) as any;
+
+      expect(data.errors).to.have.length(101);
+      expect(data.errors[99].message).to.equal('e99');
+      expect(data.errors[100]).to.equal('[MAX_ERRORS_EXCEEDED]');
+    });
+
+    it('keeps an enumerable errors property that is not a list', () => {
+      const err = Object.assign(new Error('invalid'), {
+        errors: { email: 'is taken' },
+      });
+      const { data } = new Scrubber({ errors: true }).scrub(err) as any;
+
+      expect(data.errors).to.deep.equal({ email: 'is taken' });
+    });
+
+    it('marks a cause that loops back as circular', () => {
+      const a: any = new Error('a');
+      const b: any = new Error('b', { cause: a });
+      a.cause = b;
+      const { data } = new Scrubber({ errors: true }).scrub(a) as any;
+
+      expect(data.cause.message).to.equal('b');
+      expect(data.cause.cause).to.equal('[Circular Reference]');
+    });
+
+    it('does not mark an Error that appears twice as circular', () => {
+      const shared = new Error('shared');
+      const { data } = new Scrubber({ errors: true }).scrub({
+        a: shared,
+        b: shared,
+      }) as any;
+
+      expect(data.a.message).to.equal('shared');
+      expect(data.b.message).to.equal('shared');
+    });
+
+    it('stops following cause at maxErrorDepth without throwing', () => {
+      let err = new Error('e0');
+      for (let i = 1; i <= 4; i++) {
+        err = new Error(`e${i}`, { cause: err });
+      }
+      const { data } = new Scrubber({
+        errors: true,
+        maxErrorDepth: 2,
+        maxDepthBehavior: 'throw',
+      }).scrub(err) as any;
+
+      expect(data.message).to.equal('e4');
+      expect(data.cause.cause.message).to.equal('e2');
+      expect(data.cause.cause.cause).to.equal('[MAX_DEPTH_EXCEEDED]');
+    });
+
+    it('follows cause 8 levels deep by default', () => {
+      let err = new Error('e0');
+      for (let i = 1; i <= 10; i++) {
+        err = new Error(`e${i}`, { cause: err });
+      }
+      let data = new Scrubber({ errors: true }).scrub(err).data as any;
+      for (let i = 0; i < 8; i++) {
+        data = data.cause;
+      }
+
+      expect(data.message).to.equal('e2');
+      expect(data.cause).to.equal('[MAX_DEPTH_EXCEEDED]');
+    });
+
+    it('leaves out a property whose getter throws', () => {
+      const err = new Error('getter');
+      Object.defineProperty(err, 'code', {
+        enumerable: true,
+        get() {
+          throw new Error('boom');
+        },
+      });
+      Object.defineProperty(err, 'cause', {
+        get() {
+          throw new Error('boom');
+        },
+      });
+      const { data } = new Scrubber({ errors: true }).scrub(err) as any;
+
+      expect(data.message).to.equal('getter');
+      expect(data).not.to.have.property('code');
+      expect(data).not.to.have.property('cause');
+    });
+
+    it('recognizes an Error from another realm', async () => {
+      const { runInNewContext } = await import('node:vm');
+      const err = runInNewContext('new Error("other realm")');
+      expect(err instanceof Error).to.equal(false);
+
+      const { data } = new Scrubber({ errors: true }).scrub({ err }) as any;
+
+      expect(data.err.message).to.equal('other realm');
+    });
+
+    it('replaces the whole Error when its key matches a field', () => {
+      const result = new Scrubber({ errors: true, fields: ['error'] }).scrub({
+        error: new Error('s3cr3t'),
+      });
+
+      expect(result.data).to.deep.equal({ error: '[SCRUBBED]' });
+      expect(result.scrubbedPaths).to.deep.equal(['error']);
+    });
+
+    it('keeps a __proto__ property as an own key', () => {
+      const err = new Error('proto');
+      Object.defineProperty(err, '__proto__', {
+        value: { polluted: true },
+        enumerable: true,
+      });
+      const { data } = new Scrubber({ errors: true }).scrub(err) as any;
+
+      expect(Object.getPrototypeOf(data)).to.equal(null);
+      expect(Object.keys(data)).to.include('__proto__');
+      expect(({} as any).polluted).to.equal(undefined);
+    });
+
+    it('gives the same output for values without an Error', () => {
+      const input: any = {
+        user: { name: 'n', password: 'pw' },
+        list: [1, 'two', { token: 't' }],
+        when: new Date(0),
+      };
+      input.self = input;
+      const config = { fields: ['password', 'token'] };
+
+      expect(
+        new Scrubber({ ...config, errors: true }).scrub(input)
+      ).to.deep.equal(new Scrubber(config).scrub(input));
+    });
+
+    describe('home-directory paths', () => {
+      const scrub = (value: unknown) =>
+        new Scrubber({ errors: true }).scrub(value);
+
+      it('scrubs the username from stack frames on each platform', () => {
+        const err = new Error('failed');
+        err.stack = [
+          'Error: failed',
+          '    at load (/Users/jdoe/proj/index.js:1:2)',
+          '    at /home/jdoe/proj/index.js:3:4',
+          '    at file:///Users/jdoe/proj/index.mjs:5:6',
+          '    at run (C:\\Users\\jdoe\\proj\\index.js:7:8)',
+          '    at file:///C:/Users/jdoe/proj/index.mjs:9:10',
+        ].join('\n');
+        const { data } = scrub(err) as any;
+
+        expect(data.stack).not.to.include('jdoe');
+        expect(data.stack).to.include('(/Users/[SCRUBBED]/proj/index.js:1:2)');
+        expect(data.stack).to.include('at /home/[SCRUBBED]/proj/index.js');
+        expect(data.stack).to.include('file:///Users/[SCRUBBED]/proj');
+        expect(data.stack).to.include('(C:\\Users\\[SCRUBBED]\\proj');
+        expect(data.stack).to.include('file:///C:/Users/[SCRUBBED]/proj');
+      });
+
+      it('scrubs the message, system error fields and causes', () => {
+        const cause = Object.assign(
+          new Error(
+            "ENOENT: no such file or directory, open '/Users/jdoe/.netrc'"
+          ),
+          { code: 'ENOENT', path: '/Users/jdoe/.netrc' }
+        );
+        const result = scrub({ err: new Error('login failed', { cause }) });
+        const data = result.data as any;
+
+        expect(JSON.stringify(data)).not.to.include('jdoe');
+        expect(data.err.cause.message).to.equal(
+          "ENOENT: no such file or directory, open '/Users/[SCRUBBED]/.netrc'"
+        );
+        expect(data.err.cause.path).to.equal('/Users/[SCRUBBED]/.netrc');
+        expect(data.err.cause.code).to.equal('ENOENT');
+        expect(result.scrubbedPaths).to.include.members([
+          'err.cause.message',
+          'err.cause.path',
+        ]);
+      });
+
+      it('scrubs a JSON-escaped Windows path', () => {
+        const { data } = scrub(
+          new Error('{"dir":"C:\\\\Users\\\\jdoe\\\\AppData"}')
+        ) as any;
+
+        expect(data.message).to.equal(
+          '{"dir":"C:\\\\Users\\\\[SCRUBBED]\\\\AppData"}'
+        );
+      });
+
+      it('lists a path once when a pattern also scrubs it', () => {
+        const result = new Scrubber({
+          errors: true,
+          patterns: [/s3cr3t/g],
+        }).scrub({
+          err: new Error("s3cr3t in '/home/jdoe/x'"),
+        });
+
+        expect(
+          result.scrubbedPaths.filter((path) => path === 'err.message')
+        ).to.have.length(1);
+      });
+
+      it('scrubs names with spaces, any-case Windows paths and other forms', () => {
+        const cases: [string, string][] = [
+          ['C:\\Users\\John Smith\\x', 'C:\\Users\\[SCRUBBED]\\x'],
+          ["'/Users/jane doe/proj/x'", "'/Users/[SCRUBBED]/proj/x'"],
+          ['/Users/jdoe is missing', '/Users/[SCRUBBED] is missing'],
+          ['c:/users/jdoe/p', 'c:/users/[SCRUBBED]/p'],
+          ['C:\\USERS\\jdoe\\p', 'C:\\USERS\\[SCRUBBED]\\p'],
+          [
+            'C:\\Documents and Settings\\jdoe\\x',
+            'C:\\Documents and Settings\\[SCRUBBED]\\x',
+          ],
+          ['\\\\?\\C:\\Users\\jdoe\\p', '\\\\?\\C:\\Users\\[SCRUBBED]\\p'],
+          ['/mnt/c/Users/jdoe/f', '/mnt/c/Users/[SCRUBBED]/f'],
+          ['ENOENT:/Users/jdoe/x', 'ENOENT:/Users/[SCRUBBED]/x'],
+          ['cwd=/a;/home/jdoe/b', 'cwd=/a;/home/[SCRUBBED]/b'],
+          ['PATH=/a|/home/jdoe/bin', 'PATH=/a|/home/[SCRUBBED]/bin'],
+          ['{/Users/jdoe/x}', '{/Users/[SCRUBBED]/x}'],
+          ['<p>/Users/jdoe/x</p>', '<p>/Users/[SCRUBBED]/x</p>'],
+        ];
+        for (const [text, expected] of cases) {
+          expect((scrub(new Error(text)).data as any).message, text).to.equal(
+            expected
+          );
+        }
+      });
+
+      it('scrubs long text with many home paths quickly', () => {
+        const text = `${'/Users/a b c '.repeat(50_000)}${'x '.repeat(100_000)}`;
+        const started = performance.now();
+        scrub(new Error(text));
+
+        expect(performance.now() - started).to.be.below(1000);
+      });
+
+      it('leaves URL paths and short paths alone', () => {
+        const message =
+          'GET https://example.com/home/page and https://api.example.com/Users/list failed in /Users, GET /users/me';
+        const { data, scrubbedPaths } = scrub(new Error(message)) as any;
+
+        expect(data.message).to.equal(message);
+        expect(scrubbedPaths).not.to.include('message');
+      });
+
+      it('leaves home paths outside Errors alone', () => {
+        const input = { dir: '/Users/jdoe/proj', note: 'see /home/jdoe' };
+
+        expect(scrub(input)).to.deep.equal({
+          data: input,
+          scrubbed: false,
+          scrubbedPaths: [],
+        });
+      });
+    });
+  });
 });

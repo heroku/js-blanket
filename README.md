@@ -168,6 +168,68 @@ When you use both presets, put `CREDENTIAL_PATTERNS` first:
 credential pattern then sees the whole header or token rather than one with part
 of it already replaced.
 
+### Error Values
+
+By default an Error keeps only its own enumerable properties, often none,
+because its `name`, `message`, `stack` and `cause` aren't enumerable. Set
+`errors: true` to keep its text: an Error under an object key or in an array, or
+passed to `scrub` itself, becomes a plain null-prototype object with its `name`,
+`message`, `stack`, own enumerable properties (such as `code`), `cause` and, for
+an AggregateError, `errors`. The username in home-directory paths in that text
+is replaced, and then it's scrubbed like any other value:
+
+```typescript
+const scrubber = new Scrubber({
+  errors: true,
+  patterns: [...CREDENTIAL_PATTERNS, ...PII_PATTERNS],
+});
+
+const cause = Object.assign(
+  new Error("ENOENT: no such file or directory, open '/Users/jdoe/.netrc'"),
+  { code: 'ENOENT', path: '/Users/jdoe/.netrc' }
+);
+scrubber.scrub({ lastError: new Error('login failed', { cause }) }).data;
+// { lastError: { name: 'Error', message: 'login failed',
+//   stack: 'Error: login failed\n    at … (/Users/[SCRUBBED]/proj/index.js:1:2)…',
+//   cause: { name: 'Error',
+//     message: "ENOENT: no such file or directory, open '/Users/[SCRUBBED]/.netrc'",
+//     stack: '…', code: 'ENOENT', path: '/Users/[SCRUBBED]/.netrc' } } }
+```
+
+- Only `HOME_PATH_PATTERNS` apply to Error text on their own. Pass
+  `CREDENTIAL_PATTERNS` and `PII_PATTERNS` too, as above, or tokens and emails
+  in messages and stacks are kept.
+- `HOME_PATH_PATTERNS` replace the name in `/Users/<name>/`, `/home/<name>/`,
+  `/mnt/c/Users/<name>/`, `C:\Users\<name>\` and
+  `C:\Documents and Settings\<name>\`, and their `file://` and `\\?\` forms, so
+  a stack frame still shows where it is. A name with spaces is replaced up to
+  the next separator. They match only where a path starts, so a URL path like
+  `https://example.com/home/page` is left alone. They apply to the text of
+  Errors whatever `patterns` is set to, and the export lets you add them to
+  `patterns` for other strings.
+- `cause` and `errors` are followed `maxErrorDepth` levels deep (default 8). The
+  value past the limit becomes `[MAX_DEPTH_EXCEEDED]`, and this never throws,
+  whatever `maxDepthBehavior` is. A cause that loops back becomes
+  `[Circular Reference]`. An `errors` list keeps its first 100 items, followed
+  by `[MAX_ERRORS_EXCEEDED]`, and one call converts at most 1,000 Errors; later
+  ones become `[MAX_ERRORS_EXCEEDED]` too.
+- A property whose getter throws is left out, and a cause that isn't an Error is
+  kept and scrubbed like any other value. An Error from another realm, such as a
+  `vm` context, is recognized too.
+- A field or path match on the Error's key still replaces the whole Error, so
+  `fields: ['error']` keeps dropping it. A match on `message` replaces only the
+  message: the same text stays at the start of `stack`.
+- Errors are kept as in 1.x with `recursive: false`, inside a `Map` or `Set`,
+  and where their properties would be past `maxDepth`.
+
+Own properties are only scrubbed by `fields` and `patterns`. An HTTP error's
+request or response, a database error's query and parameters, and a child
+process's output can carry app names, customer data and headers that no field or
+pattern covers, so drop those properties before scrubbing if you don't need
+them. Hostnames, IP addresses (a system error's `address`), URL query values
+that aren't named like secrets, and a username outside a home-directory path
+aren't caught either; pass those as `fields` or exact values if they matter.
+
 ## Preset Field Lists
 
 Use battle-tested preset field lists for common PII patterns:

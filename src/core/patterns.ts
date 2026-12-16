@@ -185,3 +185,24 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // Authorization patterns above see the token itself, not a replacement.
   /HRKU-[\w-]{1,16384}/g,
 ]);
+
+/**
+ * The username in a home-directory path: `/Users/<name>/`, `/home/<name>/`,
+ * WSL's `/mnt/c/Users/<name>/`, `C:\Users\<name>\`,
+ * `C:\Documents and Settings\<name>\`, and their `file://` and `\\?\` forms.
+ * Only the name is replaced, so `/Users/[SCRUBBED]/proj/index.js:1:2` still
+ * shows where a stack frame is. Windows paths match in any case.
+ *
+ * A name with spaces is replaced up to the next `/` or `\`; with no separator
+ * after it, only its first word is. A path matches only where one starts: at
+ * the start of a line, after whitespace, a quote, `(`, `[`, `{`, `=`, `,`,
+ * `:`, `;`, `|` or `>`, or after `file://`. A URL path like
+ * `https://example.com/home/page` is left alone.
+ *
+ * The Scrubber applies these to the text of Errors when the `errors` option
+ * is on, whatever `patterns` is set to.
+ */
+export const HOME_PATH_PATTERNS: readonly RegExp[] = Object.freeze([
+  /(?<=(?:^|[\s('"`[{=,:;|>]|file:\/\/)\/(?:Users|home|mnt\/[a-z]\/[Uu]sers)\/)(?:[^\s/\\'"`()<>:|]+(?: [^\s/\\'"`()<>:|]+)*(?=[/\\])|[^\s/\\'"`()<>:|]+)/gm,
+  /(?<=(?:^|[\s('"`[{=,:;|>]|file:\/\/\/|\\\\\?\\)[a-z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/))(?:[^\s/\\'"`()<>:|]+(?: [^\s/\\'"`()<>:|]+)*(?=[/\\])|[^\s/\\'"`()<>:|]+)/gim,
+]);

@@ -1,3 +1,4 @@
+import { HOME_PATH_PATTERNS } from './patterns.js';
 import { ScrubConfig, ScrubResult } from './types.js';
 
 /**
@@ -91,6 +92,8 @@ export class Scrubber {
       recursive: config.recursive !== undefined ? config.recursive : true,
       maxDepth: config.maxDepth ?? 100, // F5: DoS prevention
       maxDepthBehavior: config.maxDepthBehavior ?? 'truncate',
+      errors: config.errors ?? false,
+      maxErrorDepth: config.maxErrorDepth ?? 8,
     };
 
     // Pre-compute path set for O(1) lookups
@@ -138,17 +141,44 @@ export class Scrubber {
    */
   scrub<T>(obj: T): ScrubResult<T> {
     const scrubbedPaths: string[] = [];
-    const cloned = this.deepClone(obj);
+    // Errors are converted before cloning, because cloning drops their
+    // non-enumerable message, stack and cause. Without recursive, the text
+    // inside a converted Error wouldn't be scrubbed, so Errors stay as in 1.x.
+    const errorPaths: string[] = [];
+    const input =
+      this.config.errors && this.config.recursive
+        ? this.convertErrors(obj, errorPaths)
+        : obj;
+    const cloned = this.deepClone(input);
 
     // Reset circular refs tracker for each scrub operation
     this.circularRefs = new WeakSet();
 
     const scrubbed = this.scrubObject(cloned, '', scrubbedPaths, 0);
 
+    // A string scrubbed for a home path may be scrubbed again by a pattern;
+    // list its path once. Leave out a path inside a value that scrubObject
+    // replaced whole, since it's no longer in the output.
+    const allPaths = errorPaths.length
+      ? [
+          ...new Set([
+            ...errorPaths.filter(
+              (errorPath) =>
+                !scrubbedPaths.some(
+                  (replaced) =>
+                    errorPath.startsWith(`${replaced}.`) ||
+                    errorPath.startsWith(`${replaced}[`)
+                )
+            ),
+            ...scrubbedPaths,
+          ]),
+        ]
+      : scrubbedPaths;
+
     return {
       data: scrubbed,
-      scrubbed: scrubbedPaths.length > 0,
-      scrubbedPaths,
+      scrubbed: allPaths.length > 0,
+      scrubbedPaths: allPaths,
     };
   }
 
@@ -251,6 +281,184 @@ export class Scrubber {
   }
 
   /**
+   * Replace each Error in the value with a plain object that keeps its text
+   * (the `errors` option), with the username in home-directory paths
+   * scrubbed from every string inside it. Objects with no Error inside are
+   * returned as they are, so the rest of the value is cloned as it would be
+   * with the option off. Paths scrubbed here are added to `paths`.
+   */
+  private convertErrors(value: unknown, paths: string[]): unknown {
+    const { maxDepth, maxErrorDepth } = this.config;
+    const ancestors = new Set<object>();
+    // Errors that share their items can multiply; stop converting past this.
+    let errorsLeft = MAX_TOTAL_ERRORS;
+    const join = (path: string, key: string) => (path ? `${path}.${key}` : key);
+    // scrubObject replaces these whole, so there's nothing to convert.
+    const replaced = (key: string, keyPath: string) =>
+      this.pathSet.has(key) ||
+      this.pathSet.has(keyPath) ||
+      this.isSensitiveField(key);
+
+    // Outside an Error, only an object can hold one.
+    const worthVisiting = (item: unknown, inError: boolean) =>
+      inError || (item !== null && typeof item === 'object');
+
+    const visit = (
+      v: unknown,
+      path: string,
+      depth: number,
+      errorDepth: number,
+      inError: boolean
+    ): unknown => {
+      // Past maxDepth, scrubObject truncates the value anyway.
+      if (depth > maxDepth) {
+        return v;
+      }
+      if (typeof v === 'string') {
+        return inError ? this.scrubHomePaths(v, path, paths) : v;
+      }
+      if (v === null || typeof v !== 'object') {
+        return v;
+      }
+      if (ancestors.has(v)) {
+        return '[Circular Reference]';
+      }
+      const error = isError(v);
+      if (error) {
+        // An Error whose properties would be past maxDepth is left as it is,
+        // so it clones to its enumerable properties as in 1.x instead of
+        // making scrubObject truncate or throw one level further down.
+        if (depth >= maxDepth) {
+          return v;
+        }
+        if (errorDepth > maxErrorDepth) {
+          return '[MAX_DEPTH_EXCEEDED]';
+        }
+        if (errorsLeft <= 0) {
+          return '[MAX_ERRORS_EXCEEDED]';
+        }
+        errorsLeft--;
+      }
+
+      ancestors.add(v);
+      try {
+        if (error) {
+          return errorToObject(v, path, depth, errorDepth);
+        }
+        if (Array.isArray(v)) {
+          const items = v.map((item, i) => {
+            if (!worthVisiting(item, inError)) {
+              return item;
+            }
+            const itemPath = path ? `${path}[${i}]` : String(i);
+            return this.pathSet.has(String(i)) || this.pathSet.has(itemPath)
+              ? item
+              : visit(item, itemPath, depth + 1, errorDepth, inError);
+          });
+          return items.some((item, i) => item !== v[i]) ? items : v;
+        }
+        let changed = false;
+        const entries = Object.keys(v).map((key) => {
+          const item = (v as Record<string, unknown>)[key];
+          if (!worthVisiting(item, inError)) {
+            return [key, item] as const;
+          }
+          const keyPath = join(path, key);
+          // The field check is only worth its cost where there's text to
+          // scrub: an Error, or a value inside one.
+          const skip =
+            (inError || isError(item as object)) && replaced(key, keyPath);
+          const converted = skip
+            ? item
+            : visit(item, keyPath, depth + 1, errorDepth, inError);
+          changed ||= converted !== item;
+          return [key, converted] as const;
+        });
+        return changed ? toObject(entries) : v;
+      } finally {
+        ancestors.delete(v);
+      }
+    };
+
+    const errorToObject = (
+      err: object,
+      path: string,
+      depth: number,
+      errorDepth: number
+    ): Record<string, unknown> => {
+      const entries: (readonly [string, unknown])[] = [];
+      const seen = new Set<string>();
+      const add = (key: string, item: unknown, nextErrorDepth = errorDepth) => {
+        const keyPath = join(path, key);
+        entries.push([
+          key,
+          replaced(key, keyPath)
+            ? item
+            : visit(item, keyPath, depth + 1, nextErrorDepth, true),
+        ]);
+        seen.add(key);
+      };
+      // An errors list: the items are one Error level down.
+      const addList = (list: unknown[]) => {
+        const items = list.slice(0, MAX_ERRORS);
+        if (list.length > MAX_ERRORS) {
+          items.push('[MAX_ERRORS_EXCEEDED]');
+        }
+        add('errors', items, errorDepth + 1);
+      };
+
+      for (const key of ['name', 'message', 'stack']) {
+        const text = read(err, key);
+        if (typeof text === 'string') {
+          add(key, text);
+        }
+      }
+      let keys: string[] = [];
+      try {
+        keys = Object.keys(err);
+      } catch {
+        // A Proxy can throw here; keep what was read above.
+      }
+      for (const key of keys) {
+        if (seen.has(key) || key === 'cause') {
+          continue;
+        }
+        const item = read(err, key);
+        if (key === 'errors' && Array.isArray(item)) {
+          addList(item);
+        } else if (item !== undefined) {
+          add(key, item);
+        }
+      }
+      const cause = read(err, 'cause');
+      if (cause !== undefined) {
+        add('cause', cause, errorDepth + 1);
+      }
+      // AggregateError.errors isn't enumerable.
+      const errors = seen.has('errors') ? undefined : read(err, 'errors');
+      if (Array.isArray(errors)) {
+        addList(errors);
+      }
+      return toObject(entries);
+    };
+
+    return visit(value, '', 0, 0, false);
+  }
+
+  /** Scrub the username from home-directory paths in text from an Error. */
+  private scrubHomePaths(text: string, path: string, paths: string[]): string {
+    let scrubbed = text;
+    for (const pattern of HOME_PATH_PATTERNS) {
+      pattern.lastIndex = 0;
+      scrubbed = scrubbed.replace(pattern, () => this.config.replacement);
+    }
+    if (scrubbed !== text) {
+      paths.push(path);
+    }
+    return scrubbed;
+  }
+
+  /**
    * Check if a field name matches any configured sensitive field patterns
    */
   private isSensitiveField(key: string): boolean {
@@ -345,4 +553,45 @@ export class Scrubber {
       return this.manualClone(obj);
     }
   }
+}
+
+/** How many items of an Error's `errors` list are kept. */
+const MAX_ERRORS = 100;
+/** How many Errors one scrub converts; later ones become a marker. */
+const MAX_TOTAL_ERRORS = 1000;
+
+/**
+ * Whether a value is an Error, including one from another realm (a VM context
+ * or worker), where `instanceof Error` is false.
+ */
+function isError(value: object): boolean {
+  if (value instanceof Error) {
+    return true;
+  }
+  try {
+    return Object.prototype.toString.call(value) === '[object Error]';
+  } catch {
+    // A throwing Symbol.toStringTag getter.
+    return false;
+  }
+}
+
+/** Read a property, treating a getter that throws as a missing value. */
+function read(obj: object, key: string): unknown {
+  try {
+    return (obj as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/** A null-prototype object (F2), so a `__proto__` key stays an own key. */
+function toObject(
+  entries: readonly (readonly [string, unknown])[]
+): Record<string, unknown> {
+  const result: Record<string, unknown> = Object.create(null);
+  for (const [key, value] of entries) {
+    result[key] = value;
+  }
+  return result;
 }
