@@ -115,8 +115,9 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // a `"` that doesn't start a quoted cookie value (`sid="…"`), since that
   // ends the JSON string the header is in. Cookie values can hold quotes,
   // brackets and other patterns' replacements (`email=[SCRUBBED]`), so
-  // stopping at those would leak the cookies after them. A value that is only
-  // a replacement (`[SCRUBBED]`) is replaced with itself.
+  // stopping at those would leak the cookies after them. A value that starts
+  // with a replacement (`[SCRUBBED]; sid=…`) is still replaced in full; one
+  // that is only the Scrubber's replacement is left as it is (see Scrubber).
   /(?<=\bcookie["']?\s{0,8}:\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[]))(?:(?<==)"[^"\r\n]{0,16384}"|[^\r\n"]){0,16384}/gi,
   // `cookie=` is a parameter or a logfmt field rather than a header, so its
   // value stops at whitespace, `&` or `"`, and the rest of a log line

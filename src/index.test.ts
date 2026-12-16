@@ -83,6 +83,67 @@ describe('js-blanket', () => {
     expect(result.data.HEROKU_POSTGRESQL_CRIMSON_URL).to.equal('[SCRUBBED]');
   });
 
+  it('scrubs camelCase and kebab-case connection URL and JWT keys via HEROKU_FIELDS', () => {
+    const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
+    const keys = [
+      'redisUrl',
+      'redisURL',
+      'primaryRedisUrl',
+      'redisTlsUrl',
+      'redis-url',
+      'REDIS-TLS-URL',
+      'postgresUrl',
+      'postgresqlUrl',
+      'mongodbUrl',
+      'mysqlUrl',
+      'memcachedUrl',
+      'amqpUrl',
+      'rabbitmqUrl',
+      'clickhouseUrl',
+      'databaseUrl',
+      'herokuPostgresqlBlueUrl',
+      'postgresReplicaUrl',
+      'redisReplicaUrl',
+      'mongoDbUrl',
+      'mongoDBUrl',
+      'rabbitMQUrl',
+      'mySqlUrl',
+      'clickHouseUrl',
+      'databaseReadUrl',
+      'redis-replica-url',
+      'connectionString',
+      'connection-string',
+      'jwt',
+      'JWT',
+      'mcpJwt',
+      'git_jwt',
+      'MCP_JWT',
+    ];
+    const { data } = scrubber.scrub(
+      Object.fromEntries(keys.map((key) => [key, 'secret']))
+    );
+    for (const key of keys) {
+      expect(data[key], key).to.equal('[SCRUBBED]');
+    }
+  });
+
+  it('leaves keys about a connection URL or JWT visible via HEROKU_FIELDS', () => {
+    const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
+    const input = {
+      jwt_expires_at: '2026-12-16T00:00:00Z',
+      jwtIssuer: 'https://issuer.example.com',
+      redisUrlCount: 2,
+      databaseUrlSet: true,
+      mysqlCurl: 'curl/8.0',
+      kafkaUrl: 'kafka+ssl://broker:9096',
+      redisplayUrl: 'https://example.com/redisplay',
+      clickUrl: 'https://example.com/click',
+      databaseUrlCount: 1,
+      postgresVersion: '16',
+    };
+    expect(scrubber.scrub(input).data).to.deep.equal(input);
+  });
+
   it('still scrubs token/secret/password-family keys via the base substring entries after dedupe', () => {
     const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
     const result = scrubber.scrub({
