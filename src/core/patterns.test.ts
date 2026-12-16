@@ -386,16 +386,30 @@ describe('CREDENTIAL_PATTERNS', () => {
       ).to.equal('{"msg":"sent Cookie: [SCRUBBED]","level":"info"}');
     });
 
-    it('gives the same text when scrubbed twice', () => {
+    it('gives the same text, and reports nothing scrubbed, when scrubbed twice', () => {
       for (const text of [
         'Cookie: sid=abc; user=1',
         'Set-Cookie: sid=abc; Path=/',
+        'cookie=sid=abc; csrf=def status=500',
         '{"cookie":"sid=abc"}',
         "{ 'set-cookie': [ 'sid=abc; Path=/', 'csrf=def' ], vary: 'Accept' }",
         'X-Api-Key: 0123456789abcdef',
       ]) {
         const once = scrub(text);
-        expect(scrub(once), text).to.equal(once);
+        const twice = scrubber.scrub(once);
+        expect(twice.data, text).to.equal(once);
+        expect(twice.scrubbed, text).to.equal(false);
+      }
+    });
+
+    it('scrubs the cookies after a replacement marker', () => {
+      for (const marker of ['[SCRUBBED]', '[REDACTED]']) {
+        expect(scrub(`Cookie: ${marker}; sid=s3cr3t`)).to.equal(
+          'Cookie: [SCRUBBED]'
+        );
+        expect(scrub(`cookie=${marker};sid=s3cr3t status=500`)).to.equal(
+          'cookie=[SCRUBBED] status=500'
+        );
       }
     });
 

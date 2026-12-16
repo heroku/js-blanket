@@ -284,6 +284,38 @@ describe('Scrubber', () => {
       expect(result.scrubbed).to.be.false;
       expect(result.scrubbedPaths).to.have.length(0);
     });
+
+    it('does not count a pattern match that is already the replacement', () => {
+      // Like the Cookie patterns, this one also matches a replacement marker.
+      const patterns = [/\[[A-Z]{1,32}\]|s3cr3t\w*/g];
+
+      const scrubber = new Scrubber({ patterns });
+      const once = scrubber.scrub({ msg: 'got s3cr3tA and s3cr3tB' });
+      expect(once.data.msg).to.equal('got [SCRUBBED] and [SCRUBBED]');
+      expect(once.scrubbedPaths).to.deep.equal(['msg']);
+      const twice = scrubber.scrub(once.data);
+      expect(twice.data.msg).to.equal('got [SCRUBBED] and [SCRUBBED]');
+      expect(twice.scrubbed).to.be.false;
+      expect(twice.scrubbedPaths).to.have.length(0);
+
+      const redactor = new Scrubber({ patterns, replacement: '[REDACTED]' });
+      expect(redactor.scrub('was [REDACTED]')).to.deep.equal({
+        data: 'was [REDACTED]',
+        scrubbed: false,
+        scrubbedPaths: [],
+      });
+    });
+
+    it('counts a match that is a different marker, or starts with the replacement', () => {
+      const scrubber = new Scrubber({
+        patterns: [/\[[A-Z]{1,32}\][^\n]*|s3cr3t\w*/g],
+      });
+      for (const text of ['was [REDACTED]', 'was [SCRUBBED] s3cr3t']) {
+        const result = scrubber.scrub(text);
+        expect(result.data, text).to.equal('was [SCRUBBED]');
+        expect(result.scrubbed, text).to.be.true;
+      }
+    });
   });
 
   describe('Immutability', () => {

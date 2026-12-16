@@ -89,6 +89,25 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   /(?:redis|postgres(?:ql)?|mongo(?:db)?|mysql|memcached?|amqp|rabbitmq|clickhouse)[\w-]*_url/i,
   'database_url', // Config var whose value embeds credentials
   'connection_string', // Config var whose value embeds credentials
+  // The same URLs and connection strings in camelCase or kebab-case, where
+  // the URL is the key's last word: redisUrl, primaryRedisUrl, redis-tls-url,
+  // databaseUrl, connectionString.
+  lastWord([
+    'redis url',
+    'redis tls url',
+    'postgres url',
+    'postgresql url',
+    'mongo url',
+    'mongodb url',
+    'mysql url',
+    'memcache url',
+    'memcached url',
+    'amqp url',
+    'rabbitmq url',
+    'clickhouse url',
+    'database url',
+    'connection string',
+  ]),
 
   // Credentials, sessions, signatures and one-time codes, matched by the
   // key's last word (see lastWord). These also cover heroku_session_nonce,
@@ -106,6 +125,7 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   // Not `key` on its own, which would hit cache_key, primary_key, public_key
   lastWord(['access key', 'signing key', 'encryption key', 'master key']),
   lastWord(['config vars']), // config_vars, configVars: every value may be secret
+  lastWord(['jwt']), // jwt, mcpJwt, git_jwt; not jwt_expires_at
 ]);
 
 /**
