@@ -261,12 +261,28 @@ describe('Scrubber', () => {
       }
     });
 
-    it('truncates a value thousands of levels deep without overflowing', () => {
-      let input: Record<string, unknown> = { leaf: 1 };
-      for (let i = 0; i < 5000; i++) {
-        input = { next: input };
+    it('scrubs a value nearly as deep as JSON can copy', () => {
+      const chain = (levels: number) => {
+        let value: Record<string, unknown> = { leaf: 1 };
+        for (let i = 0; i < levels; i++) {
+          value = { next: value };
+        }
+        return value;
+      };
+      // How deep JSON can go depends on the stack, so find out here.
+      let fits = 100;
+      let overflows = 1_000_000;
+      while (overflows - fits > 100) {
+        const levels = Math.floor((fits + overflows) / 2);
+        try {
+          JSON.parse(JSON.stringify(chain(levels)));
+          fits = levels;
+        } catch {
+          overflows = levels;
+        }
       }
 
+      const input = chain(Math.floor(fits * 0.8));
       expect(() => new Scrubber({}).scrub(input)).not.to.throw();
     });
   });
