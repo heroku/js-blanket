@@ -33,6 +33,26 @@ function lastWord(
   );
 }
 
+const CONNECTION_URL_SERVICES = [
+  'redis',
+  'postgres(?:ql|QL)?',
+  'mongo(?:db|DB)?',
+  'my(?:sql|Sql|SQL)',
+  'memcached?',
+  'amqp',
+  'rabbit(?:mq|MQ)?',
+  'click(?:house|House)',
+  'database',
+];
+const CAMEL_CONNECTION_URL = new RegExp(
+  '(?:' +
+    CONNECTION_URL_SERVICES.map(
+      (service) =>
+        `(?<![A-Za-z])${service}|${service.charAt(0).toUpperCase()}${service.slice(1)}|(?<![A-Z])${service.toUpperCase()}`
+    ).join('|') +
+    ')(?![a-z])[A-Za-z0-9-]{0,64}(?:Url|URL|-url)$'
+);
+
 /**
  * Heroku-specific sensitive field patterns
  *
@@ -89,25 +109,13 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   /(?:redis|postgres(?:ql)?|mongo(?:db)?|mysql|memcached?|amqp|rabbitmq|clickhouse)[\w-]*_url/i,
   'database_url', // Config var whose value embeds credentials
   'connection_string', // Config var whose value embeds credentials
-  // The same URLs and connection strings in camelCase or kebab-case, where
-  // the URL is the key's last word: redisUrl, primaryRedisUrl, redis-tls-url,
-  // databaseUrl, connectionString.
-  lastWord([
-    'redis url',
-    'redis tls url',
-    'postgres url',
-    'postgresql url',
-    'mongo url',
-    'mongodb url',
-    'mysql url',
-    'memcache url',
-    'memcached url',
-    'amqp url',
-    'rabbitmq url',
-    'clickhouse url',
-    'database url',
-    'connection string',
-  ]),
+  // The same URLs in camelCase or kebab-case: a key that ends in Url and has
+  // the service or `database` as a whole word anywhere before it, such as
+  // redisUrl, primaryRedisUrl, herokuPostgresqlBlueUrl, redis-tls-url and
+  // databaseReadUrl. A longer word that starts with one, such as redisplayUrl,
+  // doesn't count.
+  CAMEL_CONNECTION_URL,
+  lastWord(['connection string']), // connectionString, connection-string
 
   // Credentials, sessions, signatures and one-time codes, matched by the
   // key's last word (see lastWord). These also cover heroku_session_nonce,

@@ -208,9 +208,12 @@ word in the key, so `author`, `rootPath` and `processor` are left alone. Keys
 ending in `access_key`, `signing_key`, `encryption_key` or `master_key` match
 the same way. `key` on its own isn't listed, since it would also cover
 `cache_key`, `primary_key` and `public_key`. So do keys ending in `jwt`
-(`mcpJwt`, `git_jwt`, but not `jwt_expires_at`), and database and broker URLs
-and connection strings in camelCase or kebab-case (`redisUrl`, `redis-tls-url`,
-`databaseUrl`, `connectionString`).
+(`mcpJwt`, `git_jwt`, but not `jwt_expires_at`), and connection strings
+(`connectionString`). Database and broker URLs are also matched in camelCase or
+kebab-case when the key ends in `Url` and names the service or `database` as a
+word anywhere before it: `redisUrl`, `herokuPostgresqlBlueUrl`, `redis-tls-url`,
+`databaseReadUrl`. Keys that only start with such a word (`redisplayUrl`) or
+don't end in `Url` (`redisUrlCount`) are left visible.
 
 ## Scrubbing Safely
 
@@ -226,10 +229,10 @@ rest out of logs and error reports:
 - **Scrub objects, not their JSON.** `fields` match object keys. Once an object
   is serialized into a string, only `patterns` apply, and they don't know that
   the value after `"DATABASE_PASSWORD":` is a secret.
-- **Copy what you need from an Error.** An `Error`'s `message`, `stack` and
-  `cause` aren't enumerable, so scrubbing an Error keeps only its other
-  properties, often none. Copy `name`, `message` and `stack` into a plain object
-  and scrub that. Leave out its other properties, such as an HTTP error's
+- **Copy what you need from an Error.** By default, scrubbing an Error keeps
+  only its own enumerable properties, often none, because its `message`, `stack`
+  and `cause` aren't enumerable. Copy `name`, `message` and `stack` into a plain
+  object and scrub that. Leave out its other properties, such as an HTTP error's
   request or response, which can carry headers and bodies that no field or
   pattern covers.
 - **Leave the value out of messages.** Write `token is malformed`, not
