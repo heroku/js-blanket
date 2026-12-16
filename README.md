@@ -212,8 +212,10 @@ scrubber.scrub({ lastError: new Error('login failed', { cause }) }).data;
   value past the limit becomes `[MAX_DEPTH_EXCEEDED]`, and this never throws,
   whatever `maxDepthBehavior` is. A cause that loops back becomes
   `[Circular Reference]`. An `errors` list keeps its first 100 items, followed
-  by `[MAX_ERRORS_EXCEEDED]`, and one call converts at most 1,000 Errors; later
-  ones become `[MAX_ERRORS_EXCEEDED]` too.
+  by `[MAX_ERRORS_EXCEEDED]`. One call converts at most 1,000 Errors and 100,000
+  values inside them, and later ones become `[MAX_ERRORS_EXCEEDED]` too, so a
+  value that shares its parts many times over can't make the work or the output
+  grow without bound. An Error found more than once is converted each time.
 - A property whose getter throws is left out, and a cause that isn't an Error is
   kept and scrubbed like any other value. An Error from another realm, such as a
   `vm` context, is recognized too.
@@ -292,12 +294,13 @@ rest out of logs and error reports:
 - **Scrub objects, not their JSON.** `fields` match object keys. Once an object
   is serialized into a string, only `patterns` apply, and they don't know that
   the value after `"DATABASE_PASSWORD":` is a secret.
-- **Copy what you need from an Error.** By default, scrubbing an Error keeps
-  only its own enumerable properties, often none, because its `message`, `stack`
-  and `cause` aren't enumerable. Copy `name`, `message` and `stack` into a plain
-  object and scrub that. Leave out its other properties, such as an HTTP error's
-  request or response, which can carry headers and bodies that no field or
-  pattern covers.
+- **Keep an Error's text with `errors: true`.** By default, scrubbing an Error
+  keeps only its own enumerable properties, often none, because its `message`,
+  `stack` and `cause` aren't enumerable. With `errors: true` they're kept and
+  scrubbed. So are its other own properties, such as an HTTP error's request or
+  response, which can carry headers and bodies that no field or pattern covers.
+  For an error like that, copy `name`, `message` and `stack` into a plain object
+  and scrub that instead.
 - **Leave the value out of messages.** Write `token is malformed`, not
   `token abc… is malformed`. Patterns only catch the formats they know.
 - **Redact known values exactly.** When you hold the secret itself, such as a

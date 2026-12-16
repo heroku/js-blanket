@@ -294,177 +294,20 @@ export class Scrubber {
    * with the option off. Paths scrubbed here are added to `paths`.
    */
   private convertErrors(value: unknown, paths: string[]): unknown {
-    const { maxDepth, maxErrorDepth } = this.config;
-    const ancestors = new Set<object>();
-    // Errors that share their items can multiply; stop converting past this.
-    let errorsLeft = MAX_TOTAL_ERRORS;
-    const join = (path: string, key: string) => (path ? `${path}.${key}` : key);
-    // scrubObject replaces these whole, so there's nothing to convert.
-    const replaced = (key: string, keyPath: string) =>
-      this.pathSet.has(key) ||
-      this.pathSet.has(keyPath) ||
-      this.isSensitiveField(key);
-
-    // Outside an Error, only an object can hold one.
-    const worthVisiting = (item: unknown, inError: boolean) =>
-      inError || (item !== null && typeof item === 'object');
-
-    const visit = (
-      v: unknown,
-      path: string,
-      depth: number,
-      errorDepth: number,
-      inError: boolean
-    ): unknown => {
-      // Past maxDepth, scrubObject truncates the value anyway.
-      if (depth > maxDepth) {
-        return v;
-      }
-      if (typeof v === 'string') {
-        return inError ? this.scrubHomePaths(v, path, paths) : v;
-      }
-      if (v === null || typeof v !== 'object') {
-        return v;
-      }
-      if (ancestors.has(v)) {
-        return '[Circular Reference]';
-      }
-      const error = isError(v);
-      if (error) {
-        // An Error whose properties would be past maxDepth is left as it is,
-        // so it clones to its enumerable properties as in 1.x instead of
-        // making scrubObject truncate or throw one level further down.
-        if (depth >= maxDepth) {
-          return v;
-        }
-        if (errorDepth > maxErrorDepth) {
-          return '[MAX_DEPTH_EXCEEDED]';
-        }
-        if (errorsLeft <= 0) {
-          return '[MAX_ERRORS_EXCEEDED]';
-        }
-        errorsLeft--;
-      }
-
-      ancestors.add(v);
-      try {
-        if (error) {
-          return errorToObject(v, path, depth, errorDepth);
-        }
-        if (Array.isArray(v)) {
-          const original = Array.from({ length: v.length }, (_, i) =>
-            read(v, i)
-          );
-          const items = original.map((item, i) => {
-            if (!worthVisiting(item, inError)) {
-              return item;
-            }
-            const itemPath = path ? `${path}[${i}]` : String(i);
-            return this.pathSet.has(String(i)) || this.pathSet.has(itemPath)
-              ? item
-              : visit(item, itemPath, depth + 1, errorDepth, inError);
-          });
-          return items.some((item, i) => item !== original[i]) ? items : v;
-        }
-        let changed = false;
-        const entries: (readonly [string, unknown])[] = [];
-        for (const key of ownKeys(v)) {
-          const item = read(v, key, UNREADABLE);
-          if (item === UNREADABLE) {
-            // Left out here, or by the clone if nothing else changes.
-            continue;
-          }
-          if (!worthVisiting(item, inError)) {
-            entries.push([key, item]);
-            continue;
-          }
-          const keyPath = join(path, key);
-          // The field check is only worth its cost where there's text to
-          // scrub: an Error, or a value inside one.
-          const skip =
-            (inError || isError(item as object)) && replaced(key, keyPath);
-          const converted = skip
-            ? item
-            : visit(item, keyPath, depth + 1, errorDepth, inError);
-          changed ||= converted !== item;
-          entries.push([key, converted]);
-        }
-        return changed ? toObject(entries) : v;
-      } finally {
-        ancestors.delete(v);
-      }
-    };
-
-    const errorToObject = (
-      err: object,
-      path: string,
-      depth: number,
-      errorDepth: number
-    ): Record<string, unknown> => {
-      const entries: (readonly [string, unknown])[] = [];
-      const seen = new Set<string>();
-      const add = (key: string, item: unknown, nextErrorDepth = errorDepth) => {
-        const keyPath = join(path, key);
-        entries.push([
-          key,
-          replaced(key, keyPath)
-            ? item
-            : visit(item, keyPath, depth + 1, nextErrorDepth, true),
-        ]);
-        seen.add(key);
-      };
-      // An errors list: the items are one Error level down.
-      const addList = (list: unknown[]) => {
-        const items = list.slice(0, MAX_ERRORS);
-        if (list.length > MAX_ERRORS) {
-          items.push('[MAX_ERRORS_EXCEEDED]');
-        }
-        add('errors', items, errorDepth + 1);
-      };
-
-      for (const key of ['name', 'message', 'stack']) {
-        const text = read(err, key);
-        if (typeof text === 'string') {
-          add(key, text);
-        }
-      }
-      for (const key of ownKeys(err)) {
-        if (seen.has(key) || key === 'cause') {
-          continue;
-        }
-        const item = read(err, key);
-        if (key === 'errors' && Array.isArray(item)) {
-          addList(item);
-        } else if (item !== undefined) {
-          add(key, item);
-        }
-      }
-      const cause = read(err, 'cause');
-      if (cause !== undefined) {
-        add('cause', cause, errorDepth + 1);
-      }
-      // AggregateError.errors isn't enumerable.
-      const errors = seen.has('errors') ? undefined : read(err, 'errors');
-      if (Array.isArray(errors)) {
-        addList(errors);
-      }
-      return toObject(entries);
-    };
-
-    return visit(value, '', 0, 0, false);
-  }
-
-  /** Scrub the username from home-directory paths in text from an Error. */
-  private scrubHomePaths(text: string, path: string, paths: string[]): string {
-    let scrubbed = text;
-    for (const pattern of HOME_PATH_PATTERNS) {
-      pattern.lastIndex = 0;
-      scrubbed = scrubbed.replace(pattern, () => this.config.replacement);
-    }
-    if (scrubbed !== text) {
-      paths.push(path);
-    }
-    return scrubbed;
+    return new ErrorConverter(
+      {
+        maxDepth: this.config.maxDepth,
+        maxErrorDepth: this.config.maxErrorDepth,
+        replacement: this.config.replacement,
+        // scrubObject replaces these whole, so there's nothing to convert.
+        // Only the key is checked, not the path, so a value converts the same
+        // wherever it appears; scrubObject still applies paths.
+        isReplacedKey: (key) =>
+          this.pathSet.has(key) || this.isSensitiveField(key),
+        isReplacedIndex: (index) => this.pathSet.has(index),
+      },
+      paths
+    ).convert(value);
   }
 
   /**
@@ -579,6 +422,14 @@ export class Scrubber {
 const MAX_ERRORS = 100;
 /** How many Errors one scrub converts; later ones become a marker. */
 const MAX_TOTAL_ERRORS = 1000;
+/**
+ * How many values one scrub converts inside Errors, or copies around them,
+ * before later ones become a marker. This bounds the work and the output for
+ * a value that shares its parts many times over.
+ */
+const MAX_ERROR_VALUES = 100_000;
+/** What an Error or a value inside one becomes past these limits. */
+const TOO_MANY = '[MAX_ERRORS_EXCEEDED]';
 
 /**
  * Whether a value is an Error, including one from another realm (a VM context
@@ -629,4 +480,337 @@ function toObject(
     result[key] = value;
   }
   return result;
+}
+
+interface ErrorConverterOptions {
+  maxDepth: number;
+  maxErrorDepth: number;
+  replacement: string;
+  /** Whether scrubObject replaces the value under this key whole. */
+  isReplacedKey: (key: string) => boolean;
+  /** Whether scrubObject replaces the array item at this index whole. */
+  isReplacedIndex: (index: string) => boolean;
+}
+
+/** A converted value, kept so the same object elsewhere isn't walked again. */
+interface Converted {
+  result: unknown;
+  /** What converting it took from the value and Error budgets. */
+  values: number;
+  errors: number;
+  /** The paths it scrubbed, relative to where it was. */
+  suffixes: string[];
+}
+
+/**
+ * Converts the Errors in one value for `Scrubber.convertErrors`. Each object is
+ * converted once for each depth it's found at, and the same object found again
+ * at that depth reuses the result, so a value that shares its parts doesn't
+ * multiply the work. Values converted inside Errors, and copied around them,
+ * are counted, and past a limit they become a marker.
+ */
+class ErrorConverter {
+  private readonly ancestors = new Set<object>();
+  /** By object, then by where it was found (see `memoKey`). */
+  private readonly memo = new Map<object, Map<string, Converted>>();
+  /** Objects this converter made, which a reused result copies. */
+  private readonly created = new WeakSet<object>();
+  private valuesLeft = MAX_ERROR_VALUES;
+  private errorsLeft = MAX_TOTAL_ERRORS;
+
+  constructor(
+    private readonly options: ErrorConverterOptions,
+    private readonly paths: string[]
+  ) {}
+
+  convert(value: unknown): unknown {
+    return this.visit(value, '', 0, 0, false);
+  }
+
+  private visit(
+    v: unknown,
+    path: string,
+    depth: number,
+    errorDepth: number,
+    inError: boolean
+  ): unknown {
+    const { maxDepth, maxErrorDepth } = this.options;
+    // Past maxDepth, scrubObject truncates the value anyway.
+    if (depth > maxDepth) {
+      return v;
+    }
+    if (v === null || typeof v !== 'object') {
+      if (!inError) {
+        return v;
+      }
+      if (this.valuesLeft <= 0) {
+        return TOO_MANY;
+      }
+      this.valuesLeft--;
+      return typeof v === 'string' ? this.scrubText(v, path) : v;
+    }
+    if (this.ancestors.has(v)) {
+      // Outside an Error, the reference is kept, and the clone keeps the loop.
+      return inError ? '[Circular Reference]' : v;
+    }
+    const error = isError(v);
+    if (error) {
+      // An Error whose properties would be past maxDepth is left as it is,
+      // so it clones to its enumerable properties as in 1.x instead of
+      // making scrubObject truncate or throw one level further down.
+      if (depth >= maxDepth) {
+        return v;
+      }
+      if (errorDepth > maxErrorDepth) {
+        return '[MAX_DEPTH_EXCEEDED]';
+      }
+    }
+    if (this.valuesLeft <= 0 || (error && this.errorsLeft <= 0)) {
+      // Outside an Error, the rest is cloned as it would be with the option
+      // off.
+      return inError || error ? TOO_MANY : v;
+    }
+
+    // The root has no path to make the scrubbed paths relative to, and is
+    // only found once.
+    const key = path ? memoKey(depth, errorDepth, inError) : undefined;
+    const found = key === undefined ? undefined : this.memo.get(v)?.get(key);
+    if (found && this.canReuse(found)) {
+      return this.reuse(found, path);
+    }
+
+    const valuesLeft = this.valuesLeft;
+    const errorsLeft = this.errorsLeft;
+    const pathCount = this.paths.length;
+    if (inError || error) {
+      this.valuesLeft--;
+    }
+    if (error) {
+      this.errorsLeft--;
+    }
+    let result: unknown;
+    this.ancestors.add(v);
+    try {
+      if (error) {
+        result = this.errorToObject(v, path, depth, errorDepth);
+      } else if (Array.isArray(v)) {
+        result = this.visitArray(v, path, depth, errorDepth, inError);
+      } else {
+        result = this.visitObject(v, path, depth, errorDepth, inError);
+      }
+    } finally {
+      this.ancestors.delete(v);
+    }
+
+    if (key !== undefined) {
+      let byKey = this.memo.get(v);
+      if (!byKey) {
+        byKey = new Map();
+        this.memo.set(v, byKey);
+      }
+      byKey.set(key, {
+        result,
+        values: valuesLeft - this.valuesLeft,
+        errors: errorsLeft - this.errorsLeft,
+        suffixes: this.paths
+          .slice(pathCount)
+          .map((scrubbed) => scrubbed.slice(path.length)),
+      });
+    }
+    return result;
+  }
+
+  private visitArray(
+    v: unknown[],
+    path: string,
+    depth: number,
+    errorDepth: number,
+    inError: boolean
+  ): unknown {
+    const original = Array.from({ length: v.length }, (_, i) => read(v, i));
+    const items = original.map((item, i) => {
+      if (
+        !worthVisiting(item, inError) ||
+        this.options.isReplacedIndex(String(i))
+      ) {
+        return item;
+      }
+      const itemPath = path ? `${path}[${i}]` : String(i);
+      return this.visit(item, itemPath, depth + 1, errorDepth, inError);
+    });
+    return items.some((item, i) => item !== original[i])
+      ? this.create(items, inError)
+      : v;
+  }
+
+  private visitObject(
+    v: object,
+    path: string,
+    depth: number,
+    errorDepth: number,
+    inError: boolean
+  ): unknown {
+    let changed = false;
+    const entries: (readonly [string, unknown])[] = [];
+    for (const key of ownKeys(v)) {
+      const item = read(v, key, UNREADABLE);
+      if (item === UNREADABLE) {
+        // Left out here, or by the clone if nothing else changes.
+        continue;
+      }
+      if (!worthVisiting(item, inError)) {
+        entries.push([key, item]);
+        continue;
+      }
+      // The field check is only worth its cost where there's text to scrub:
+      // an Error, or a value inside one.
+      const skip =
+        (inError || isError(item as object)) && this.options.isReplacedKey(key);
+      const converted = skip
+        ? item
+        : this.visit(item, join(path, key), depth + 1, errorDepth, inError);
+      changed ||= converted !== item;
+      entries.push([key, converted]);
+    }
+    return changed ? this.create(toObject(entries), inError) : v;
+  }
+
+  private errorToObject(
+    err: object,
+    path: string,
+    depth: number,
+    errorDepth: number
+  ): Record<string, unknown> {
+    const entries: (readonly [string, unknown])[] = [];
+    const seen = new Set<string>();
+    const add = (key: string, item: unknown, nextErrorDepth = errorDepth) => {
+      entries.push([
+        key,
+        this.options.isReplacedKey(key)
+          ? item
+          : this.visit(item, join(path, key), depth + 1, nextErrorDepth, true),
+      ]);
+      seen.add(key);
+    };
+    // An errors list: the items are one Error level down.
+    const addList = (list: unknown[]) => {
+      const items = list.slice(0, MAX_ERRORS);
+      if (list.length > MAX_ERRORS) {
+        items.push(TOO_MANY);
+      }
+      // Made here, so a reused result copies it like the rest.
+      this.created.add(items);
+      add('errors', items, errorDepth + 1);
+    };
+
+    for (const key of ['name', 'message', 'stack']) {
+      const text = read(err, key);
+      if (typeof text === 'string') {
+        add(key, text);
+      }
+    }
+    for (const key of ownKeys(err)) {
+      if (seen.has(key) || key === 'cause') {
+        continue;
+      }
+      const item = read(err, key);
+      if (key === 'errors' && Array.isArray(item)) {
+        addList(item);
+      } else if (item !== undefined) {
+        add(key, item);
+      }
+    }
+    const cause = read(err, 'cause');
+    if (cause !== undefined) {
+      add('cause', cause, errorDepth + 1);
+    }
+    // AggregateError.errors isn't enumerable.
+    const errors = seen.has('errors') ? undefined : read(err, 'errors');
+    if (Array.isArray(errors)) {
+      addList(errors);
+    }
+    // Its values were counted as they were converted.
+    return this.create(toObject(entries), true);
+  }
+
+  /**
+   * Mark an object as made here. Outside an Error, its values weren't counted
+   * as they were converted, so they're counted now.
+   */
+  private create<T extends object>(made: T, inError: boolean): T {
+    this.created.add(made);
+    if (!inError) {
+      this.valuesLeft -= Array.isArray(made)
+        ? made.length
+        : Object.keys(made).length;
+    }
+    return made;
+  }
+
+  /** Whether reusing a result stays within the limits. */
+  private canReuse(found: Converted): boolean {
+    return found.values <= this.valuesLeft && found.errors <= this.errorsLeft;
+  }
+
+  /**
+   * Reuse a result: count it again, report its paths again, and copy what was
+   * made for it, so scrubObject doesn't see the same object twice and mark the
+   * second one circular.
+   */
+  private reuse(found: Converted, path: string): unknown {
+    this.valuesLeft -= found.values;
+    this.errorsLeft -= found.errors;
+    for (const suffix of found.suffixes) {
+      this.paths.push(path + suffix);
+    }
+    return this.copy(found.result);
+  }
+
+  /** Copy the objects made here, and keep the original ones as they are. */
+  private copy(value: unknown): unknown {
+    if (
+      value === null ||
+      typeof value !== 'object' ||
+      !this.created.has(value)
+    ) {
+      return value;
+    }
+    const copied = Array.isArray(value)
+      ? value.map((item) => this.copy(item))
+      : toObject(
+          Object.keys(value).map((key) => [
+            key,
+            this.copy((value as Record<string, unknown>)[key]),
+          ])
+        );
+    this.created.add(copied);
+    return copied;
+  }
+
+  /** Scrub the username from home-directory paths in text from an Error. */
+  private scrubText(text: string, path: string): string {
+    let scrubbed = text;
+    for (const pattern of HOME_PATH_PATTERNS) {
+      pattern.lastIndex = 0;
+      scrubbed = scrubbed.replace(pattern, () => this.options.replacement);
+    }
+    if (scrubbed !== text) {
+      this.paths.push(path);
+    }
+    return scrubbed;
+  }
+}
+
+/** Where an object was found, which decides how it converts. */
+function memoKey(depth: number, errorDepth: number, inError: boolean): string {
+  return `${depth}:${errorDepth}:${inError ? 1 : 0}`;
+}
+
+/** Outside an Error, only an object can hold one. */
+function worthVisiting(item: unknown, inError: boolean): boolean {
+  return inError || (item !== null && typeof item === 'object');
+}
+
+function join(path: string, key: string): string {
+  return path ? `${path}.${key}` : key;
 }

@@ -685,6 +685,98 @@ describe('Scrubber', () => {
       expect(elapsed).to.be.below(2000);
     });
 
+    describe('values that share their parts', () => {
+      // 2^levels paths lead to the bottom, through `levels` objects.
+      const shared = (levels: number, bottom: Record<string, unknown>) => {
+        let next: Record<string, unknown> = bottom;
+        for (let i = 0; i < levels; i++) {
+          next = { a: next, b: next };
+        }
+        return next;
+      };
+      const timed = <T>(run: () => T): [T, number] => {
+        const started = performance.now();
+        const result = run();
+        return [result, performance.now() - started];
+      };
+
+      it('does not walk a shared object once per path', () => {
+        const bottom: Record<string, unknown> = { leaf: 1 };
+        const input = { x: shared(22, bottom) };
+        bottom.up = input.x;
+
+        const [result, elapsed] = timed(() =>
+          new Scrubber({ errors: true }).scrub(input)
+        );
+
+        expect(result).to.deep.equal(new Scrubber({}).scrub(input));
+        expect(elapsed).to.be.below(1000);
+      });
+
+      it('converts an Error that is shared many times over', () => {
+        const bottom: Record<string, unknown> = {
+          err: new Error('at /Users/jdoe/x.js'),
+        };
+        const input = { x: shared(22, bottom) };
+        bottom.up = input.x;
+
+        const [result, elapsed] = timed(() =>
+          new Scrubber({ errors: true }).scrub(input)
+        );
+        const json = JSON.stringify(result.data);
+
+        expect(json).not.to.include('jdoe');
+        expect(json.match(/"name":/g)).to.have.length(1000);
+        expect(json).to.include('[MAX_ERRORS_EXCEEDED]');
+        expect(elapsed).to.be.below(1000);
+      });
+
+      it('converts at most 100,000 values inside Errors', () => {
+        const err: any = new Error('top');
+        err.data = shared(22, { text: 'at /Users/jdoe/x.js' });
+
+        const [result, elapsed] = timed(() =>
+          new Scrubber({ errors: true }).scrub({ err })
+        );
+        const json = JSON.stringify(result.data);
+
+        expect(json).not.to.include('jdoe');
+        expect(json).to.include('[MAX_ERRORS_EXCEEDED]');
+        expect(json.match(/\[SCRUBBED\]/g)!.length).to.be.below(100_000);
+        expect(elapsed).to.be.below(1000);
+      });
+
+      it('reports each place a shared Error is scrubbed', () => {
+        const err = new Error('at /Users/jdoe/x.js');
+        const result = new Scrubber({ errors: true }).scrub({
+          a: { list: [err] },
+          b: { list: [err] },
+        });
+        const data = result.data as any;
+
+        expect(data.a.list[0]).not.to.equal(data.b.list[0]);
+        expect(data.b.list[0].message).to.equal('at /Users/[SCRUBBED]/x.js');
+        expect(result.scrubbedPaths).to.have.members([
+          'a.list[0].message',
+          'a.list[0].stack',
+          'b.list[0].message',
+          'b.list[0].stack',
+        ]);
+      });
+
+      it('converts a shared Error found at another depth there too', () => {
+        const err = new Error('at /Users/jdoe/x.js');
+        const { data } = new Scrubber({ errors: true, maxDepth: 3 }).scrub({
+          a: err,
+          b: { c: { d: err } },
+        }) as any;
+
+        expect(data.a.message).to.equal('at /Users/[SCRUBBED]/x.js');
+        // At maxDepth, it's kept as in 1.x.
+        expect(data.b.c.d).to.deep.equal({});
+      });
+    });
+
     it('keeps name, message, stack and own properties, and scrubs them', () => {
       const err = Object.assign(new TypeError('bad s3cr3t value'), {
         code: 'E_BAD',
