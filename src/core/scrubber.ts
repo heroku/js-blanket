@@ -229,18 +229,24 @@ export class Scrubber {
       return value;
     }
 
+    const { replacement } = this.config;
     let scrubbed = value;
     let didScrub = false;
 
     // Check against patterns (SSN, credit cards, etc.)
     for (const pattern of this.config.patterns) {
-      pattern.lastIndex = 0; // Reset before test (F1: prevent lastIndex bypass)
-      if (pattern.test(scrubbed)) {
-        pattern.lastIndex = 0; // Reset before replace
-        // Use function replacement to prevent $& injection (F3)
-        scrubbed = scrubbed.replace(pattern, () => this.config.replacement);
+      pattern.lastIndex = 0; // F1: prevent lastIndex bypass
+      // Use function replacement to prevent $& injection (F3). A match that
+      // is already the replacement, such as a Cookie value scrubbed earlier,
+      // is kept and doesn't count, so text scrubbed twice is reported as
+      // scrubbed only the first time.
+      scrubbed = scrubbed.replace(pattern, (match) => {
+        if (match === replacement) {
+          return match;
+        }
         didScrub = true;
-      }
+        return replacement;
+      });
     }
 
     if (didScrub) {

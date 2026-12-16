@@ -207,7 +207,39 @@ scrubbed, while `credential_store`, `sessionCount`, `isAuthenticated`,
 word in the key, so `author`, `rootPath` and `processor` are left alone. Keys
 ending in `access_key`, `signing_key`, `encryption_key` or `master_key` match
 the same way. `key` on its own isn't listed, since it would also cover
-`cache_key`, `primary_key` and `public_key`.
+`cache_key`, `primary_key` and `public_key`. So do keys ending in `jwt`
+(`mcpJwt`, `git_jwt`, but not `jwt_expires_at`), and connection strings
+(`connectionString`). Database and broker URLs are also matched in camelCase or
+kebab-case when the key ends in `Url` and names the service or `database` as a
+word anywhere before it: `redisUrl`, `herokuPostgresqlBlueUrl`, `redis-tls-url`,
+`databaseReadUrl`. Keys that only start with such a word (`redisplayUrl`) or
+don't end in `Url` (`redisUrlCount`) are left visible.
+
+## Scrubbing Safely
+
+js-blanket replaces what its fields and patterns match. These habits keep the
+rest out of logs and error reports:
+
+- **Scrub before you truncate.** A cut through a credential leaves a piece that
+  no pattern recognizes. Scrub the whole text, then shorten it. If the text is
+  too long to scrub in full, scrub what you keep and then drop its last 16,384
+  characters, the longest match a pattern makes, so a credential that ran past
+  the cut isn't left half-replaced. A JWT can be longer than that, and is only
+  replaced in full when the whole token is scrubbed.
+- **Scrub objects, not their JSON.** `fields` match object keys. Once an object
+  is serialized into a string, only `patterns` apply, and they don't know that
+  the value after `"DATABASE_PASSWORD":` is a secret.
+- **Copy what you need from an Error.** By default, scrubbing an Error keeps
+  only its own enumerable properties, often none, because its `message`, `stack`
+  and `cause` aren't enumerable. Copy `name`, `message` and `stack` into a plain
+  object and scrub that. Leave out its other properties, such as an HTTP error's
+  request or response, which can carry headers and bodies that no field or
+  pattern covers.
+- **Leave the value out of messages.** Write `token is malformed`, not
+  `token abc… is malformed`. Patterns only catch the formats they know.
+- **Redact known values exactly.** When you hold the secret itself, such as a
+  legacy UUID-format token or a password, replace that exact value as well,
+  before the patterns run.
 
 ## Code Quality and Testing
 
