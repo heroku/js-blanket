@@ -477,6 +477,93 @@ describe('Scrubber', () => {
       expect(data.list?.[0]?.name).to.equal('item1');
       expect(data.list?.[1]).to.equal('[Circular Reference]');
     });
+
+    describe('getters that throw', () => {
+      const throwing = (obj: object, key: PropertyKey) =>
+        Object.defineProperty(obj, key, {
+          enumerable: true,
+          get() {
+            throw new Error('boom');
+          },
+        });
+
+      it('leaves out the property', () => {
+        const input = { user: throwing({ name: 'a' }, 'secret') };
+
+        for (const config of [{}, { errors: true }, { recursive: false }]) {
+          const { data } = new Scrubber(config).scrub(input) as any;
+
+          expect(data.user.name).to.equal('a');
+          expect(data.user).not.to.have.property('secret');
+        }
+      });
+
+      it('still scrubs the rest of the object', () => {
+        const input = {
+          password: 'hunter2',
+          nested: throwing({ token: 't', note: 'ghp_abc' }, 'x'),
+        };
+        const { data, scrubbedPaths } = new Scrubber({
+          fields: ['password', 'token'],
+          patterns: [/ghp_\w+/g],
+        }).scrub(input) as any;
+
+        expect(data).to.deep.equal({
+          password: '[SCRUBBED]',
+          nested: { token: '[SCRUBBED]', note: '[SCRUBBED]' },
+        });
+        expect(scrubbedPaths).to.have.members([
+          'password',
+          'nested.token',
+          'nested.note',
+        ]);
+      });
+
+      it('leaves out the property beside a toJSON method', () => {
+        const input = { when: new Date(0), user: throwing({ id: 1 }, 'x') };
+        const { data } = new Scrubber({}).scrub(input) as any;
+
+        expect(data.user).to.deep.equal({ id: 1 });
+      });
+
+      it('reads an array item whose getter throws as undefined', () => {
+        const input = { list: throwing(['a', 'b'], 1) };
+
+        for (const config of [{}, { errors: true }]) {
+          const { data } = new Scrubber(config).scrub(input) as any;
+
+          expect(data.list).to.deep.equal(['a', undefined]);
+        }
+      });
+
+      it('reads a Proxy that throws listing its keys as empty', () => {
+        const proxy = new Proxy(
+          {},
+          {
+            ownKeys() {
+              throw new Error('boom');
+            },
+          }
+        );
+
+        for (const config of [{}, { errors: true }]) {
+          const { data } = new Scrubber(config).scrub({ p: proxy }) as any;
+
+          expect(data.p).to.deep.equal({});
+        }
+      });
+
+      it('leaves out the property next to an Error', () => {
+        const input = {
+          err: new Error('x'),
+          user: throwing({ name: 'a' }, 'secret'),
+        };
+        const { data } = new Scrubber({ errors: true }).scrub(input) as any;
+
+        expect(data.err.message).to.equal('x');
+        expect(data.user).to.deep.equal({ name: 'a' });
+      });
+    });
   });
 
   describe('Error values', () => {

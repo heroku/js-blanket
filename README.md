@@ -11,7 +11,8 @@ service.
 ## Features
 
 - **Deep Object Traversal**: Handles nested objects, arrays, and circular
-  references safely
+  references safely. A property whose getter throws is left out, and an array
+  item whose getter throws becomes `undefined`.
 - **Multiple Scrubbing Modes**: Field-based, path-based, and pattern-based
   scrubbing
 - **Immutable Operations**: Never modifies input data - always returns new

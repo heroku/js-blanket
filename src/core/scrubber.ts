@@ -346,7 +346,10 @@ export class Scrubber {
           return errorToObject(v, path, depth, errorDepth);
         }
         if (Array.isArray(v)) {
-          const items = v.map((item, i) => {
+          const original = Array.from({ length: v.length }, (_, i) =>
+            read(v, i)
+          );
+          const items = original.map((item, i) => {
             if (!worthVisiting(item, inError)) {
               return item;
             }
@@ -355,13 +358,19 @@ export class Scrubber {
               ? item
               : visit(item, itemPath, depth + 1, errorDepth, inError);
           });
-          return items.some((item, i) => item !== v[i]) ? items : v;
+          return items.some((item, i) => item !== original[i]) ? items : v;
         }
         let changed = false;
-        const entries = Object.keys(v).map((key) => {
-          const item = (v as Record<string, unknown>)[key];
+        const entries: (readonly [string, unknown])[] = [];
+        for (const key of ownKeys(v)) {
+          const item = read(v, key, UNREADABLE);
+          if (item === UNREADABLE) {
+            // Left out here, or by the clone if nothing else changes.
+            continue;
+          }
           if (!worthVisiting(item, inError)) {
-            return [key, item] as const;
+            entries.push([key, item]);
+            continue;
           }
           const keyPath = join(path, key);
           // The field check is only worth its cost where there's text to
@@ -372,8 +381,8 @@ export class Scrubber {
             ? item
             : visit(item, keyPath, depth + 1, errorDepth, inError);
           changed ||= converted !== item;
-          return [key, converted] as const;
-        });
+          entries.push([key, converted]);
+        }
         return changed ? toObject(entries) : v;
       } finally {
         ancestors.delete(v);
@@ -413,13 +422,7 @@ export class Scrubber {
           add(key, text);
         }
       }
-      let keys: string[] = [];
-      try {
-        keys = Object.keys(err);
-      } catch {
-        // A Proxy can throw here; keep what was read above.
-      }
-      for (const key of keys) {
+      for (const key of ownKeys(err)) {
         if (seen.has(key) || key === 'cause') {
           continue;
         }
@@ -493,15 +496,20 @@ export class Scrubber {
     if (depth > 10 || obj === null || typeof obj !== 'object') {
       return false;
     }
-    if (this.hasToJSON(obj)) {
+    try {
+      if (this.hasToJSON(obj)) {
+        return true;
+      }
+      if (Array.isArray(obj)) {
+        return obj.some((item) => this.containsToJSON(item, depth + 1));
+      }
+      return Object.values(obj).some((val) =>
+        this.containsToJSON(val, depth + 1)
+      );
+    } catch {
+      // A getter threw. The manual clone reads each property safely.
       return true;
     }
-    if (Array.isArray(obj)) {
-      return obj.some((item) => this.containsToJSON(item, depth + 1));
-    }
-    return Object.values(obj).some((val) =>
-      this.containsToJSON(val, depth + 1)
-    );
   }
 
   /**
@@ -522,17 +530,23 @@ export class Scrubber {
       if (Array.isArray(value)) {
         const arr: any[] = [];
         seen.set(value, arr);
-        value.forEach((item, i) => {
-          arr[i] = clone(item);
-        });
+        for (let i = 0; i < value.length; i++) {
+          if (i in value) {
+            arr[i] = clone(read(value, i));
+          }
+        }
         return arr;
       }
 
+      // A property whose getter throws is left out.
       const obj: any = Object.create(null); // F2: prevent prototype pollution
       seen.set(value, obj);
-      Object.keys(value).forEach((key) => {
-        obj[key] = clone(value[key]);
-      });
+      for (const key of ownKeys(value)) {
+        const item = read(value, key, UNREADABLE);
+        if (item !== UNREADABLE) {
+          obj[key] = clone(item);
+        }
+      }
       return obj;
     };
 
@@ -576,12 +590,27 @@ function isError(value: object): boolean {
   }
 }
 
-/** Read a property, treating a getter that throws as a missing value. */
-function read(obj: object, key: string): unknown {
+/** What `read` returns, when asked, for a property whose getter throws. */
+const UNREADABLE = Symbol('unreadable');
+
+/**
+ * Read a property. A getter that throws gives `fallback`, which by default
+ * treats the property as missing.
+ */
+function read(obj: object, key: string | number, fallback?: unknown): unknown {
   try {
-    return (obj as Record<string, unknown>)[key];
+    return (obj as Record<string | number, unknown>)[key];
   } catch {
-    return undefined;
+    return fallback;
+  }
+}
+
+/** An object's own enumerable keys, or none if a Proxy throws listing them. */
+function ownKeys(obj: object): string[] {
+  try {
+    return Object.keys(obj);
+  } catch {
+    return [];
   }
 }
 
