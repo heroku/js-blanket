@@ -192,6 +192,14 @@ function canonicalize(ch: string): string {
 }
 
 /**
+ * A character escaped to stand for itself in a RegExp character class, where
+ * `-` between two others would make a range and `^` first would negate it.
+ */
+function escapeClassChar(ch: string): string {
+  return /[\\\]^-]/.test(ch) ? `\\${ch}` : ch;
+}
+
+/**
  * Find `strings` in text, leftmost first and, at one position, longest
  * first, as one alternation of them all would. One alternation of thousands
  * of strings takes V8 before version 13 (Node 20 and 22) tens of seconds to
@@ -215,7 +223,7 @@ function createMatcher(
   }
   const flags = caseInsensitive ? 'i' : '';
   const starts = new RegExp(
-    `[${[...groups.keys()].map(escapeRegExp).join('')}]`,
+    `[${[...groups.keys()].map(escapeClassChar).join('')}]`,
     `g${flags}`
   );
   const matchers = new Map<string, RegExp>();

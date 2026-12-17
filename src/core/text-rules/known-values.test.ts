@@ -272,6 +272,24 @@ describe('createKnownValuesRule', () => {
     ).toEqual({ text: 'xabcd[SCRUBBED] [SCRUBBED]y', count: 2 });
   });
 
+  it('finds values that start with a character special in a class', () => {
+    // Between two others, an unescaped `-` would make a range (`[a-z]`
+    // misses `-`, `[z-a]` throws), and `^` first would negate the class.
+    for (const values of [
+      ['abcd-value', '-secret-value', 'zzzz-value'],
+      ['zzzz-value', '-secret-value', 'aaaa-value'],
+      ['^secret-value', 'abcd-value'],
+      ['abcd-value', ']secret-value', '\\secret-value'],
+    ]) {
+      expect(
+        scrubWith(values, { minLength: 8 }, `x ${values.join(' ')} y`)
+      ).toEqual({
+        text: `x ${values.map(() => '[SCRUBBED]').join(' ')} y`,
+        count: values.length,
+      });
+    }
+  });
+
   it('matches only as written with variants: []', () => {
     expect(
       scrubWith(
