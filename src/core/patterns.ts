@@ -1,3 +1,5 @@
+import { pemLine } from './pem.js';
+
 /**
  * JSON Web Tokens, signed or not (`eyJ….eyJ….`), shared by PII_PATTERNS and
  * CREDENTIAL_PATTERNS. A JWT can start a word or follow up to 64 word
@@ -80,7 +82,10 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // body and the END line are replaced. A key cut off before its END line is
   // replaced to the end of its base64. The body may be JSON-escaped (`\\n`)
   // or split across lines by util.inspect (`'…\\n' +`).
-  /(?<=-----BEGIN (?:[A-Z\d]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----)(?:[\w\s+/=:,\\']|-(?!----)){1,16384}(?:-----END (?:[A-Z\d]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----)?/g,
+  new RegExp(
+    String.raw`(?<=${pemLine('BEGIN')})(?:[\w\s+/=:,\\']|-(?!----)){1,16384}(?:${pemLine('END')})?`,
+    'g'
+  ),
 
   // Authorization header values, in header, JSON, or object-literal form:
   // `Authorization: Bearer x`, `"authorization":"x"` or `authorization: 'x'`.
@@ -207,3 +212,9 @@ export const HOME_PATH_PATTERNS: readonly RegExp[] = Object.freeze([
   /(?<=(?:^|[\s('"`[{=,:;|>]|file:\/\/)\/(?:Users|home|mnt\/[a-z]\/[Uu]sers)\/)(?:[^\s/\\'"`()<>:|]+(?: [^\s/\\'"`()<>:|]+)*(?=[/\\])|[^\s/\\'"`()<>:|]+)/gm,
   /(?<=(?:^|[\s('"`[{=,:;|>]|file:\/\/\/|\\\\\?\\)[a-z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/))(?:[^\s/\\'"`()<>:|]+(?: [^\s/\\'"`()<>:|]+)*(?=[/\\])|[^\s/\\'"`()<>:|]+)/gim,
 ]);
+
+export { createNameValueRules } from './text-rules/name-value.js';
+export type { NameValueRuleOptions } from './text-rules/name-value.js';
+export { URL_RULE } from './text-rules/url.js';
+export { createValuesRule } from './text-rules/known-values.js';
+export type { ValuesRuleOptions } from './text-rules/known-values.js';

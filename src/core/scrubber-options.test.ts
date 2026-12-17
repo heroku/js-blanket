@@ -1,0 +1,576 @@
+// The opt-in options added for the packages that use js-blanket: count,
+// plainObjects, function field matchers, text rules and scrubText.
+
+import { inspect } from 'node:util';
+import { describe, expect, it } from 'vitest';
+import { CREDENTIAL_PATTERNS, PII_PATTERNS } from './patterns.js';
+import { HEROKU_FIELDS } from './presets.js';
+import { Scrubber } from './scrubber.js';
+import type { TextRule } from './types.js';
+
+const hrkuToken = ['HRKU', 'AAbbCC11-dd22_EE33ffGG44hh55II66jj77KK88'].join(
+  '-'
+);
+const ghToken = ['ghp', 'A'.repeat(36)].join('_');
+
+describe('count', () => {
+  it('is absent unless asked for', () => {
+    const result = new Scrubber({ fields: ['password'] }).scrub({
+      password: 'x',
+    });
+    expect('count' in result).toBe(false);
+  });
+
+  it('counts field, path and pattern replacements', () => {
+    const scrubber = new Scrubber({
+      fields: ['password'],
+      paths: ['user.email', 'items[0]'],
+      patterns: CREDENTIAL_PATTERNS,
+      count: true,
+    });
+    const result = scrubber.scrub({
+      password: 'x',
+      user: { email: 'a@b.co' },
+      items: ['first', 'second'],
+      message: `Bearer ${hrkuToken} and ${ghToken}`,
+    });
+    expect(result.count).toBe(5);
+    expect(result.scrubbedPaths).toEqual([
+      'password',
+      'user.email',
+      'items[0]',
+      'message',
+    ]);
+  });
+
+  it('counts home paths in Errors, and not inside a replaced value', () => {
+    const err = new Error('failed in /Users/jane/a and /home/jane/b');
+    err.stack = 'Error: failed';
+    const scrubber = new Scrubber({
+      errors: true,
+      paths: ['b.err'],
+      count: true,
+    });
+    const result = scrubber.scrub({ a: { err }, b: { err } });
+    expect(result.count).toBe(3); // two in a.err.message, and b.err
+    expect(result.scrubbedPaths).toEqual(['a.err.message', 'b.err']);
+  });
+
+  it('counts a shared Error each time it appears', () => {
+    const err = new Error('in /Users/jane/a');
+    err.stack = 'Error';
+    const result = new Scrubber({ errors: true, count: true }).scrub({
+      a: err,
+      b: err,
+    });
+    expect(result.count).toBe(2);
+  });
+
+  it('does not count text that was already scrubbed', () => {
+    const scrubber = new Scrubber({
+      patterns: CREDENTIAL_PATTERNS,
+      count: true,
+    });
+    const once = scrubber.scrub('Cookie: sid=abc; csrf=def');
+    expect(once.data).toBe('Cookie: [SCRUBBED]');
+    expect(once.count).toBe(1);
+    for (const text of [
+      once.data,
+      'Cookie: sid=[SCRUBBED]; csrf=[SCRUBBED]',
+      'cookie=sid=[SCRUBBED]; csrf=[SCRUBBED]',
+    ]) {
+      const twice = scrubber.scrub(text);
+      expect(twice.data).toBe(text);
+      expect(twice.count).toBe(0);
+      expect(twice.scrubbed).toBe(false);
+    }
+  });
+
+  it('still replaces a value that holds a secret after scrubbed text', () => {
+    const scrubber = new Scrubber({
+      patterns: CREDENTIAL_PATTERNS,
+      count: true,
+    });
+    const result = scrubber.scrub('Cookie: [SCRUBBED]; sid=s3cr3tvalue');
+    expect(result.data).toBe('Cookie: [SCRUBBED]');
+    expect(result.count).toBe(1);
+  });
+
+  it('treats a custom replacement as scrubbed text', () => {
+    const scrubber = new Scrubber({
+      patterns: CREDENTIAL_PATTERNS,
+      replacement: '***',
+      count: true,
+    });
+    expect(scrubber.scrub('Cookie: sid=***; csrf=***').count).toBe(0);
+    expect(scrubber.scrub('Cookie: sid=***; csrf=x').count).toBe(1);
+  });
+});
+
+describe('plainObjects', () => {
+  const input = () => {
+    const value: Record<string, unknown> = {
+      user: { name: 'jane', password: 'x' },
+      list: [{ token: 'y' }],
+    };
+    Object.defineProperty(value, '__proto__', {
+      enumerable: true,
+      value: { polluted: true },
+    });
+    return value;
+  };
+
+  it('builds the output from ordinary objects', () => {
+    const { data } = new Scrubber({
+      fields: HEROKU_FIELDS,
+      plainObjects: true,
+    }).scrub(input());
+    expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(data.user)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf((data.list as object[])[0])).toBe(
+      Object.prototype
+    );
+    expect(inspect(data)).not.toContain('null prototype');
+    expect(data.user).toEqual({ name: 'jane', password: '[SCRUBBED]' });
+  });
+
+  it('keeps __proto__ as an own key', () => {
+    const { data } = new Scrubber({ plainObjects: true }).scrub(input());
+    expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+    expect(Object.keys(data)).toContain('__proto__');
+    expect((data as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  it('applies to values copied by hand: loops and toJSON', () => {
+    const loop: Record<string, unknown> = { a: { b: 1 } };
+    loop.self = loop;
+    const withToJSON = { inner: { x: 1 }, toJSON: () => 'json' };
+    for (const value of [loop, withToJSON]) {
+      for (const recursive of [true, false]) {
+        const { data } = new Scrubber({ plainObjects: true, recursive }).scrub(
+          value
+        );
+        const inner =
+          (data as Record<string, unknown>).a ??
+          (data as Record<string, unknown>).inner;
+        expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+        expect(Object.getPrototypeOf(inner)).toBe(Object.prototype);
+      }
+    }
+  });
+
+  it('applies to converted Errors', () => {
+    const { data } = new Scrubber({ plainObjects: true, errors: true }).scrub({
+      err: new Error('x', { cause: new Error('y') }),
+    });
+    const err = data.err as unknown as Record<string, unknown>;
+    expect(Object.getPrototypeOf(err)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(err.cause)).toBe(Object.prototype);
+  });
+
+  it('is off by default', () => {
+    const { data } = new Scrubber({}).scrub({ a: { b: 1 } });
+    expect(Object.getPrototypeOf(data)).toBeNull();
+    expect(Object.getPrototypeOf(data.a)).toBeNull();
+  });
+});
+
+describe('function field matchers', () => {
+  it('scrubs a key the function accepts', () => {
+    const seen: string[] = [];
+    const scrubber = new Scrubber({
+      fields: [
+        'password',
+        (key) => {
+          seen.push(key);
+          return key.endsWith('_pin');
+        },
+      ],
+    });
+    const { data } = scrubber.scrub({
+      atm_pin: '1234',
+      pin_count: 2,
+      password: 'x',
+    });
+    expect(data).toEqual({
+      atm_pin: '[SCRUBBED]',
+      pin_count: 2,
+      password: '[SCRUBBED]',
+    });
+    expect(seen).toEqual(['atm_pin', 'pin_count']);
+  });
+
+  it('applies to the keys of Errors with errors on', () => {
+    const err = Object.assign(new Error('x'), { atm_pin: '1234' });
+    const { data } = new Scrubber({
+      errors: true,
+      fields: [(key) => key === 'atm_pin'],
+    }).scrub(err);
+    expect((data as unknown as Record<string, unknown>).atm_pin).toBe(
+      '[SCRUBBED]'
+    );
+  });
+});
+
+describe('text rules', () => {
+  const pin: TextRule = {
+    name: 'pin',
+    apply: (text, replace) => text.replace(/(?<=\bPIN )\d{4,8}\b/g, replace),
+  };
+
+  it('run in order with RegExps, each on the output of the last', () => {
+    const order: string[] = [];
+    const first: TextRule = {
+      apply: (text) => {
+        order.push(`first:${text}`);
+        return text;
+      },
+    };
+    const scrubber = new Scrubber({
+      patterns: [/secret/g, first, pin],
+      count: true,
+    });
+    const result = scrubber.scrub({ note: 'secret PIN 1234' });
+    expect(result.data.note).toBe('[SCRUBBED] PIN [SCRUBBED]');
+    expect(result.count).toBe(2);
+    expect(result.scrubbedPaths).toEqual(['note']);
+    expect(order).toEqual(['first:[SCRUBBED] PIN 1234']);
+  });
+
+  it('leave scrubbed text as it is, uncounted', () => {
+    const always: TextRule = {
+      apply: (text, replace) => replace(text),
+    };
+    const scrubber = new Scrubber({ patterns: [always], count: true });
+    expect(scrubber.scrubText('[SCRUBBED]')).toEqual({
+      text: '[SCRUBBED]',
+      scrubbed: false,
+      count: 0,
+    });
+    expect(scrubber.scrubText('x').count).toBe(1);
+  });
+
+  it('a RegExp from another realm is used as a RegExp', async () => {
+    const { runInNewContext } = await import('node:vm');
+    const foreign = runInNewContext('/secret/g') as RegExp;
+    expect(foreign instanceof RegExp).toBe(false);
+    const scrubber = new Scrubber({ patterns: [foreign] });
+    expect(scrubber.scrubText('a secret').text).toBe('a [SCRUBBED]');
+  });
+
+  it('throw a TypeError naming a rule that returns something other than a string', () => {
+    const bad = { name: 'bad', apply: () => 42 } as unknown as TextRule;
+    expect(() => new Scrubber({ patterns: [bad] }).scrubText('abc')).toThrow(
+      new TypeError('TextRule bad returned number, not a string')
+    );
+    const unnamed = { apply: () => undefined } as unknown as TextRule;
+    expect(() =>
+      new Scrubber({ patterns: [unnamed] }).scrubText('abc')
+    ).toThrow(
+      new TypeError('TextRule (unnamed) returned undefined, not a string')
+    );
+  });
+});
+
+describe('scrubText', () => {
+  const scrubber = new Scrubber({
+    patterns: [...CREDENTIAL_PATTERNS, ...PII_PATTERNS],
+  });
+
+  it('scrubs text with the patterns, and reports a count', () => {
+    expect(
+      scrubber.scrubText(`GET /x?token=abc123 for a@b.co: Bearer ${hrkuToken}`)
+    ).toEqual({
+      text: 'GET /x?token=[SCRUBBED] for [SCRUBBED]: Bearer [SCRUBBED]',
+      scrubbed: true,
+      count: 3,
+    });
+    expect(scrubber.scrubText('nothing here')).toEqual({
+      text: 'nothing here',
+      scrubbed: false,
+      count: 0,
+    });
+  });
+
+  it('ignores fields and paths', () => {
+    const fieldsOnly = new Scrubber({ fields: ['password'], paths: ['x'] });
+    expect(fieldsOnly.scrubText('password').text).toBe('password');
+  });
+
+  it('rejects a non-string, and a bad maxLength', () => {
+    expect(() => scrubber.scrubText(1 as unknown as string)).toThrow(TypeError);
+    for (const maxLength of [-1, 1.5, NaN]) {
+      expect(() => scrubber.scrubText('x', { maxLength })).toThrow(RangeError);
+    }
+  });
+
+  it('leaves text within maxLength whole', () => {
+    expect(scrubber.scrubText('short', { maxLength: 5 }).text).toBe('short');
+  });
+
+  it('cuts text past maxLength, with the marker', () => {
+    const text = 'a'.repeat(100);
+    expect(scrubber.scrubText(text, { maxLength: 10 }).text).toBe(
+      `${'a'.repeat(10)} [truncated]`
+    );
+    expect(
+      scrubber.scrubText(text, { maxLength: 10, truncatedMarker: '…' }).text
+    ).toBe(`${'a'.repeat(10)}…`);
+    expect(scrubber.scrubText(text, { maxLength: 0 }).text).toBe(
+      ' [truncated]'
+    );
+  });
+
+  it('takes a function for the marker, given how much was left out', () => {
+    const marker = (omitted: number): string => ` [${omitted} more]`;
+    expect(
+      scrubber.scrubText('a'.repeat(100), {
+        maxLength: 10,
+        truncatedMarker: marker,
+      }).text
+    ).toBe(`${'a'.repeat(10)} [90 more]`);
+    // Text past the scanned window is cut too.
+    const long = 'b'.repeat(100_000);
+    expect(
+      scrubber.scrubText(long, { maxLength: 10, truncatedMarker: marker }).text
+    ).toBe(`${'b'.repeat(10)} [99990 more]`);
+    expect(
+      scrubber.scrubText('short', { maxLength: 10, truncatedMarker: marker })
+        .text
+    ).toBe('short');
+  });
+
+  it('keeps the output within maxLength when scrubbing makes text longer', () => {
+    // `sig=x` becomes `sig=[SCRUBBED]`.
+    const result = scrubber.scrubText('?sig=x', { maxLength: 6 });
+    expect(result.text).toBe('?sig=[ [truncated]');
+    expect(result.count).toBe(1);
+  });
+
+  it('replaces a credential that crosses the cut', () => {
+    for (const offset of [0, 5, 30, 39]) {
+      const before = 'x'.repeat(1000 - offset);
+      const text = `${before} ${ghToken} ${'y'.repeat(100_000)}`;
+      const { text: out } = scrubber.scrubText(text, { maxLength: 1000 });
+      expect(out.length).toBeLessThanOrEqual(1000 + ' [truncated]'.length);
+      expect(out).not.toContain('ghp_AAAA');
+      expect(out).not.toMatch(/A{4}/);
+    }
+  });
+
+  it('scans far enough past the cut for a credential at the 16,384 limit', () => {
+    const long = `Authorization: Bearer ${'Ab1'.repeat(5461)}`; // 16,383 chars
+    const text = `${'x'.repeat(50)}${long} ${'y'.repeat(200_000)}`;
+    const { text: out } = scrubber.scrubText(text, { maxLength: 100 });
+    expect(out).not.toContain('Ab1');
+  });
+
+  it('scans a longer window when scrubbing shortens the text a lot', () => {
+    // Each 40-character token becomes 10 characters. The first window,
+    // 36,384 characters, scrubs to under 16,384, which would keep nothing.
+    const tokens = Array.from({ length: 2000 }, () => ghToken).join(' ');
+    const text = `${tokens} ${'z'.repeat(100_000)}`;
+    const { text: out } = scrubber.scrubText(text, { maxLength: 20_000 });
+    expect(out).not.toMatch(/A{4}/);
+    expect(out.length).toBeGreaterThan(1000);
+    expect(out.length).toBeLessThanOrEqual(20_000 + ' [truncated]'.length);
+  });
+
+  it('drops more past the cut when replacements make a cut credential longer', () => {
+    // The token pattern can't match the cut token, and /a/g then makes each
+    // `a` in it ten characters long, so the cut token outgrows the margin.
+    const longer = new Scrubber({
+      patterns: [/tok_(?:aQ){4000}/g, /z{1,1000}/g, /a/g],
+    });
+    const windowEnd = 2 * (1000 + 16_384);
+    const text = `${'z'.repeat(windowEnd - 4000)}tok_${'aQ'.repeat(6000)}`;
+    const { text: out } = longer.scrubText(text, { maxLength: 1000 });
+    expect(out).not.toContain('tok_');
+    expect(out).not.toContain('Q');
+  });
+
+  it('keeps the whole scrubbed text when all of it was scanned', () => {
+    const text = `${'a'.repeat(50)} ${hrkuToken}`;
+    // 96 characters, 61 once scrubbed.
+    const { text: out } = scrubber.scrubText(text, { maxLength: 61 });
+    expect(out).toBe(`${'a'.repeat(50)} [SCRUBBED]`);
+  });
+
+  it('does not split a surrogate pair at the cut', () => {
+    const text = `${'a'.repeat(9)}😀${'b'.repeat(100)}`;
+    const { text: out } = scrubber.scrubText(text, { maxLength: 10 });
+    expect(out).toBe(`${'a'.repeat(9)} [truncated]`);
+  });
+
+  it('is linear in the length kept, not the length given', () => {
+    const text = `Bearer ${hrkuToken} `.repeat(500_000); // ~30 MB
+    const start = performance.now();
+    const { text: out } = scrubber.scrubText(text, { maxLength: 1000 });
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(out).not.toContain('HRKU-');
+  });
+});
+
+describe('re-entrancy', () => {
+  it('a field matcher can scrub with the same Scrubber', () => {
+    let inner: unknown;
+    const scrubber: Scrubber = new Scrubber({
+      fields: [
+        (key) => {
+          if (key === 'trigger') {
+            inner = scrubber.scrub({ password: 'x', a: { b: 1 } });
+          }
+          return key === 'password';
+        },
+      ],
+      count: true,
+    });
+    const shared = { b: 1 };
+    const result = scrubber.scrub({ trigger: 1, x: shared, y: shared });
+    expect(result.data.x).toEqual({ b: 1 });
+    expect(result.count).toBe(0);
+    expect((inner as { count: number }).count).toBe(1);
+  });
+});
+
+describe('fetchObjects', () => {
+  const headers = () => {
+    const h = new Headers({
+      authorization: 'Bearer abc',
+      'x-request-id': 'req-1',
+    });
+    h.append('set-cookie', 'a=1');
+    h.append('set-cookie', 'b=2');
+    h.append('accept', 'text/html');
+    h.append('accept', 'application/json');
+    return h;
+  };
+
+  it('copies fetch objects to {} when off', () => {
+    const { data } = new Scrubber({}).scrub({ headers: headers() });
+    expect(data.headers).toEqual({});
+  });
+
+  it('turns Headers into an object of entries, scrubbed by field', () => {
+    const { data } = new Scrubber({
+      fields: HEROKU_FIELDS,
+      fetchObjects: true,
+    }).scrub({ headers: headers() });
+    expect(data.headers).toEqual({
+      accept: 'text/html, application/json',
+      authorization: '[SCRUBBED]',
+      'set-cookie': '[SCRUBBED]',
+      'x-request-id': 'req-1',
+    });
+  });
+
+  it('summarizes Request, Response and URL', () => {
+    const request = new Request('https://api.example.com/apps?page=2', {
+      method: 'POST',
+      headers: { authorization: 'Bearer abc' },
+      body: 'password=hunter2',
+    });
+    const response = new Response('secret body', {
+      status: 401,
+      statusText: 'Unauthorized',
+    });
+    const { data } = new Scrubber({ fetchObjects: true }).scrub({
+      request,
+      response,
+      url: new URL('https://u@example.com/a?b=c'),
+    });
+    expect(data).toEqual({
+      request: { method: 'POST', url: 'https://api.example.com/apps?page=2' },
+      response: { status: 401, statusText: 'Unauthorized', url: '' },
+      url: 'https://u@example.com/a?b=c',
+    });
+    expect(JSON.stringify(data)).not.toContain('secret body');
+    expect(JSON.stringify(data)).not.toContain('hunter2');
+  });
+
+  it("summarizes an Error's request and response, as ky's HTTPError has", () => {
+    const err = Object.assign(new Error('Request failed with status 401'), {
+      request: new Request('https://api.example.com/x?token=abc123'),
+      response: new Response(null, { status: 401 }),
+      options: { headers: headers() },
+    });
+    err.stack = 'HTTPError: failed\n    at /Users/jane/app/index.js:1:2';
+    for (const errors of [true, false]) {
+      const { data } = new Scrubber({
+        fields: HEROKU_FIELDS,
+        patterns: CREDENTIAL_PATTERNS,
+        fetchObjects: true,
+        errors,
+      }).scrub({ err });
+      const out = data.err as unknown as Record<string, unknown>;
+      expect(out.request).toEqual({
+        method: 'GET',
+        url: 'https://api.example.com/x?token=[SCRUBBED]',
+      });
+      expect(out.response).toEqual({ status: 401, statusText: '', url: '' });
+      expect((out.options as Record<string, unknown>).headers).toMatchObject({
+        authorization: '[SCRUBBED]',
+      });
+      expect('stack' in out).toBe(errors);
+      if (errors) {
+        expect(out.stack).toContain('/Users/[SCRUBBED]/app');
+      }
+    }
+  });
+
+  it('scrubs home paths in URLs inside an Error', () => {
+    const err = Object.assign(new Error('x'), {
+      url: new URL('file:///Users/jane/app/index.js'),
+    });
+    const { data } = new Scrubber({ fetchObjects: true, errors: true }).scrub(
+      err
+    );
+    expect((data as unknown as Record<string, unknown>).url).toBe(
+      'file:///Users/[SCRUBBED]/app/index.js'
+    );
+  });
+
+  it('recognizes an object by its toStringTag, and survives one that throws', () => {
+    const fake = {
+      [Symbol.toStringTag]: 'Request',
+      method: 'GET',
+      url: '/x',
+      headers: { authorization: 'Bearer abc' },
+    };
+    const throwing = {
+      get [Symbol.toStringTag](): string {
+        throw new Error('no');
+      },
+      a: 1,
+    };
+    const brokenHeaders = {
+      [Symbol.toStringTag]: 'Headers',
+      [Symbol.iterator]() {
+        throw new Error('no');
+      },
+    };
+    const { data } = new Scrubber({ fetchObjects: true }).scrub({
+      fake,
+      throwing,
+      brokenHeaders,
+    });
+    expect(data.fake).toEqual({ method: 'GET', url: '/x' });
+    expect(data.throwing).toEqual({ a: 1 });
+    expect(data.brokenHeaders).toEqual({});
+  });
+
+  it('is off with recursive: false', () => {
+    const { data } = new Scrubber({
+      fetchObjects: true,
+      recursive: false,
+    }).scrub({ headers: headers() });
+    expect(data.headers).toEqual({});
+  });
+
+  it('summarizes a fetch object passed to scrub itself', () => {
+    const { data } = new Scrubber({ fetchObjects: true }).scrub(
+      new URL('https://example.com/')
+    );
+    expect(data).toBe('https://example.com/');
+  });
+});

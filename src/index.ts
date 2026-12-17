@@ -1,11 +1,30 @@
 // Core exports
 export { Scrubber } from './core/scrubber.js';
-export type { ScrubConfig, ScrubResult } from './core/types.js';
-export { HEROKU_FIELDS, GDPR_FIELDS, PCI_FIELDS } from './core/presets.js';
+export type {
+  FieldMatcher,
+  ScrubConfig,
+  ScrubResult,
+  ScrubTextOptions,
+  ScrubTextResult,
+  TextRule,
+} from './core/types.js';
+export {
+  HEROKU_FIELDS,
+  GDPR_FIELDS,
+  PCI_FIELDS,
+  isSensitiveName,
+} from './core/presets.js';
 export {
   CREDENTIAL_PATTERNS,
   HOME_PATH_PATTERNS,
   PII_PATTERNS,
+  URL_RULE,
+  createNameValueRules,
+  createValuesRule,
+} from './core/patterns.js';
+export type {
+  NameValueRuleOptions,
+  ValuesRuleOptions,
 } from './core/patterns.js';
 
 // Logging adapter

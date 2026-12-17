@@ -1,3 +1,5 @@
+import { URL_SERVICES } from './sensitive-names.js';
+
 /**
  * Builds a field pattern for keys whose last word is one of `words`, so the
  * key names a secret rather than something about one: `aws_credentials` and
@@ -33,20 +35,26 @@ function lastWord(
   );
 }
 
-const CONNECTION_URL_SERVICES = [
-  'redis',
-  'postgres(?:ql|QL)?',
-  'mongo(?:db|DB)?',
-  'my(?:sql|Sql|SQL)',
-  'memcached?',
-  'amqp',
-  'rabbit(?:mq|MQ)?',
-  'click(?:house|House)',
-  'database',
-];
+/**
+ * A snake_case key with one of URL_SERVICES, then `_url` or `-url`, in any
+ * case: REDIS_URL, redis_tls_url, HEROKU_POSTGRESQL_BLUE_URL, REDISCLOUD_URL,
+ * logplex_url, attach-url. camelCase keys are left to CAMEL_CONNECTION_URL,
+ * so redisUrlCount isn't matched.
+ */
+const SNAKE_CONNECTION_URL = new RegExp(
+  `(?:${URL_SERVICES.join('|')})[\\w-]*[-_]url`,
+  'i'
+);
+
+/**
+ * A camelCase or kebab-case key that ends in Url and has one of URL_SERVICES
+ * as a whole word anywhere before it: redisUrl, primaryRedisUrl,
+ * herokuPostgresqlBlueUrl, redis-tls-url, databaseReadUrl. A longer word that
+ * starts with one, such as redisplayUrl, doesn't count.
+ */
 const CAMEL_CONNECTION_URL = new RegExp(
   '(?:' +
-    CONNECTION_URL_SERVICES.map(
+    URL_SERVICES.map(
       (service) =>
         `(?<![A-Za-z])${service}|${service.charAt(0).toUpperCase()}${service.slice(1)}|(?<![A-Z])${service.toUpperCase()}`
     ).join('|') +
@@ -100,21 +108,17 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   // separator-insensitively, so camelCase / kebab / snake all scrub. This
   // matters because the Platform API returns the snake_case spellings
   // (logplex_url, attach_url), which a camelCase literal would miss.
-  /logplex[-_]?url/i, // log-session URL — tokenized, grants log access
-  /resource[-_]?url/i, // addon resource URL w/ embedded creds (postgres://user:pass@host/db)
-  /attach[-_]?url/i, // `heroku run`/exec dyno attach URL — rendezvous://…/<secret>
-  // Addon DB connection URLs whose value embeds credentials, e.g. REDIS_URL,
-  // REDIS_TLS_URL, HEROKU_POSTGRESQL_<COLOR>_URL, MONGODB_URL. (kafka_*_url is
-  // intentionally excluded — those are often plain, non-credential broker lists.)
-  /(?:redis|postgres(?:ql)?|mongo(?:db)?|mysql|memcached?|amqp|rabbitmq|clickhouse)[\w-]*_url/i,
-  'database_url', // Config var whose value embeds credentials
-  'connection_string', // Config var whose value embeds credentials
-  // The same URLs in camelCase or kebab-case: a key that ends in Url and has
-  // the service or `database` as a whole word anywhere before it, such as
-  // redisUrl, primaryRedisUrl, herokuPostgresqlBlueUrl, redis-tls-url and
-  // databaseReadUrl. A longer word that starts with one, such as redisplayUrl,
-  // doesn't count.
+  // Addon and platform URLs whose value embeds credentials, from the services
+  // isSensitiveName uses (URL_SERVICES): REDIS_URL, HEROKU_POSTGRESQL_<COLOR>_URL,
+  // DATABASE_URL, logplex_url (a tokenized log session), resource_url,
+  // attach_url (a `heroku run` rendezvous URL with its secret). kafka_*_url is
+  // left out: those are often plain broker lists.
+  SNAKE_CONNECTION_URL,
   CAMEL_CONNECTION_URL,
+  // These three are also matched with no separator, in any case: logplexurl,
+  // ResourceURL, attachurl.
+  /(?:logplex|resource|attach)url/i,
+  'connection_string', // Config var whose value embeds credentials
   lastWord(['connection string']), // connectionString, connection-string
 
   // Credentials, sessions, signatures and one-time codes, matched by the
@@ -196,3 +200,5 @@ export const PCI_FIELDS: readonly string[] = Object.freeze([
   'credit_card',
   'payment_method',
 ]);
+
+export { isSensitiveName } from './sensitive-names.js';
