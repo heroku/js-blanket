@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.7.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.6.0...js-blanket-v1.7.0) (2026-12-17)
+
+
+### Features
+
+* add createLocalPathRule, which replaces home directories with ~ and UNC paths with &lt;unc&gt;, including names with spaces ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* add isSensitiveName ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* add Scrubber.scrubText, which can cut text to a length without leaving part of a credential ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* add text rules in patterns, with URL_RULE, createNameValueRule and createKnownValuesRule ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* leave already-scrubbed text as it is, and stop counting it again ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* pass text rules replaceWith, so a rule's own replacements are counted and allowed for at the cut ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* replace a standalone Bearer value whole, up to whitespace, a quote or a backslash ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* report count in scrub results, and add the plainObjects and fetchObjects options and functions in fields ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* scrub Git Bash, Cygwin, WSL and UNC paths and names with spaces in Error text with HOME_PATH_PATTERNS ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* widen HEROKU_FIELDS to more URL, URI, key, passphrase and JWT key spellings ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+
+
+### Bug Fixes
+
+* leave pagination and progress tokens readable in query and form parameters with CREDENTIAL_PATTERNS ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+* scrub OAuth codes and verifiers in query and form parameters with CREDENTIAL_PATTERNS ([fea1635](https://github.com/heroku/js-blanket/commit/fea163562ab613f368ad8a8f1f6e07f5fcf03a09))
+
 ## [1.6.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.5.0...js-blanket-v1.6.0) (2026-12-16)
 
 
