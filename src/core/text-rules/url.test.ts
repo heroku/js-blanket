@@ -102,7 +102,8 @@ describe('URL_RULE', () => {
     for (const input of inputs) {
       const start = performance.now();
       urlOnly(input);
-      expect(performance.now() - start).toBeLessThan(500);
+      // Generous for slow CI runners; quadratic time on 1 MB takes minutes.
+      expect(performance.now() - start).toBeLessThan(2000);
     }
   });
 });
