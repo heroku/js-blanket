@@ -1,4 +1,5 @@
 import {
+  CREDENTIAL_HEADERS,
   type FetchKind,
   fetchObjectEntries,
   fetchObjectKind,
@@ -64,6 +65,10 @@ export interface ErrorConverterOptions {
   maxErrorDepth: number;
   /** Scrub the username from home-directory paths in text from an Error. */
   scrubText: (text: string) => PatternResult;
+  /** Scrub a fetch object's URL with URL_RULE. */
+  scrubUrl: (text: string) => PatternResult;
+  /** What a credential header's value becomes (the `replacement` option). */
+  replacement: string;
   /** Whether scrubObject replaces the value under this key whole. */
   isReplacedKey: (key: string) => boolean;
   /** Whether scrubObject replaces the array item at this index whole. */
@@ -326,8 +331,11 @@ export class ErrorConverter {
   }
 
   /**
-   * Summarize a fetch object (the `fetchObjects` option). Text inside an
-   * Error is scrubbed like the rest of the Error's text.
+   * Summarize a fetch object (the `fetchObjects` option). A credential
+   * header's value is replaced, and a URL is scrubbed with URL_RULE, whatever
+   * `fields` and `patterns` say, so the summary shows no more of them than
+   * the `{}` the object copies to without the option. Text inside an Error is
+   * scrubbed like the rest of the Error's text.
    */
   private summarize(
     v: object,
@@ -340,23 +348,34 @@ export class ErrorConverter {
     if (kind === 'URL') {
       const href = read(v, 'href');
       return typeof href === 'string'
-        ? this.visit(href, path, depth, errorDepth, inError)
+        ? this.visit(
+            this.scrubWith(this.options.scrubUrl, href, path),
+            path,
+            depth,
+            errorDepth,
+            inError
+          )
         : TOO_MANY;
     }
     const entries = fetchObjectEntries(v, kind, MAX_ERROR_VALUES);
     for (const entry of entries) {
-      if (
-        inError &&
-        typeof entry[1] === 'string' &&
-        !this.options.isReplacedKey(entry[0])
-      ) {
-        entry[1] = this.visit(
-          entry[1],
-          join(path, entry[0]),
-          depth + 1,
-          errorDepth,
-          true
-        );
+      const [name, value] = entry;
+      if (typeof value !== 'string') {
+        continue;
+      }
+      const entryPath = join(path, name);
+      if (kind === 'Headers' && CREDENTIAL_HEADERS.has(name.toLowerCase())) {
+        if (value) {
+          entry[1] = this.options.replacement;
+          this.paths.push({ path: entryPath, count: 1 });
+        }
+        continue;
+      }
+      if (kind !== 'Headers' && name === 'url') {
+        entry[1] = this.scrubWith(this.options.scrubUrl, value, entryPath);
+      }
+      if (inError && !this.options.isReplacedKey(name)) {
+        entry[1] = this.visit(entry[1], entryPath, depth + 1, errorDepth, true);
       }
     }
     return this.create(toObject(entries), inError);
@@ -418,7 +437,16 @@ export class ErrorConverter {
 
   /** Scrub the username from home-directory paths in text from an Error. */
   private scrubText(text: string, path: string): string {
-    const scrubbed = this.options.scrubText(text);
+    return this.scrubWith(this.options.scrubText, text, path);
+  }
+
+  /** Scrub text, and record where and how many values were replaced. */
+  private scrubWith(
+    scrub: (text: string) => PatternResult,
+    text: string,
+    path: string
+  ): string {
+    const scrubbed = scrub(text);
     if (scrubbed.count > 0) {
       this.paths.push({ path, count: scrubbed.count });
     }

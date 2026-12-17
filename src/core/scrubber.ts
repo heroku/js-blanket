@@ -3,6 +3,7 @@ import { ErrorConverter, type ErrorScrub } from './errors.js';
 import { HOME_PATH_PATTERNS } from './patterns.js';
 import { ownKeys, read, UNREADABLE } from './safe-read.js';
 import { SCRUB_MARGIN } from './scrub-margin.js';
+import { URL_RULE } from './text-rules/url.js';
 import type {
   PatternResult,
   ScrubConfig,
@@ -11,6 +12,9 @@ import type {
   ScrubTextResult,
   TextRule,
 } from './types.js';
+
+/** What a fetch object's URL is always scrubbed with (`fetchObjects`). */
+const URL_PATTERNS = [URL_RULE];
 
 /** What one scrub call tracks, so a Scrubber can be used re-entrantly. */
 interface ScrubState {
@@ -466,9 +470,11 @@ export class Scrubber {
   /**
    * Replace each Error in the value with a plain object that keeps its text
    * (the `errors` option), with the username in home-directory paths
-   * scrubbed from every string inside it. Objects with no Error inside are
-   * returned as they are, so the rest of the value is cloned as it would be
-   * with the option off. Paths scrubbed here are added to `paths`.
+   * scrubbed from every string inside it, and each Headers, Request, Response
+   * and URL with its summary (the `fetchObjects` option). Objects with
+   * neither inside are returned as they are, so the rest of the value is
+   * cloned as it would be with the options off. Each string scrubbed here is
+   * added to `scrubs`, with its path and how many values were replaced.
    */
   private convertErrors(value: unknown, scrubs: ErrorScrub[]): unknown {
     return new ErrorConverter(
@@ -478,6 +484,8 @@ export class Scrubber {
         maxDepth: this.config.maxDepth,
         maxErrorDepth: this.config.maxErrorDepth,
         scrubText: (text) => this.applyPatterns(text, HOME_PATH_PATTERNS),
+        scrubUrl: (text) => this.applyPatterns(text, URL_PATTERNS),
+        replacement: this.config.replacement,
         // scrubObject replaces these whole, so there's nothing to convert.
         // Only the key is checked, not the path, so a value converts the same
         // wherever it appears; scrubObject still applies paths.

@@ -2,6 +2,14 @@ import { read } from './safe-read.js';
 
 export type FetchKind = 'Headers' | 'Request' | 'Response' | 'URL';
 
+/** Headers whose values are replaced whatever `fields` says. */
+export const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'set-cookie',
+]);
+
 /** Which fetch API object a value is, by its `Symbol.toStringTag`. */
 export function fetchObjectKind(value: object): FetchKind | undefined {
   let tag: string;

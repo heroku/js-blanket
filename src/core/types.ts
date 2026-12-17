@@ -244,8 +244,12 @@ export interface ScrubConfig {
    * as ky's `HTTPError` `request` and `response`, from the global fetch API or
    * any other implementation that tags them the same way (`Symbol.toStringTag`).
    *
-   * Pass `URL_RULE` in `patterns` to scrub the query values and usernames in
-   * the URLs. With `recursive: false`, objects are copied as when this is off.
+   * So that a summary shows no more credentials than the `{}` it replaces,
+   * the `authorization`, `proxy-authorization`, `cookie` and `set-cookie`
+   * headers are replaced, and the URLs are scrubbed with `URL_RULE`, whatever
+   * `fields` and `patterns` say. Use `fields` such as `HEROKU_FIELDS` for
+   * other secret headers. With `recursive: false`, objects are copied as when
+   * this is off.
    *
    * @default false
    */

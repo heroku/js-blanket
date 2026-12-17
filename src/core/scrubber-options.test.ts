@@ -3,7 +3,7 @@
 
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { CREDENTIAL_PATTERNS, PII_PATTERNS } from './patterns.js';
+import { CREDENTIAL_PATTERNS, PII_PATTERNS, URL_RULE } from './patterns.js';
 import { HEROKU_FIELDS } from './presets.js';
 import { SCRUB_MARGIN } from './scrub-margin.js';
 import { Scrubber } from './scrubber.js';
@@ -578,6 +578,86 @@ describe('fetchObjects', () => {
     });
   });
 
+  it('replaces credential headers and scrubs URLs with no fields or patterns', () => {
+    const h = new Headers({
+      authorization: 'Bearer abc',
+      'proxy-authorization': 'Basic xyz',
+      cookie: 'sid=s3cr3t',
+      'x-request-id': 'req-1',
+    });
+    h.append('set-cookie', 'a=1');
+    const { data, scrubbedPaths, count } = new Scrubber({
+      fetchObjects: true,
+      count: true,
+    }).scrub({
+      h,
+      request: new Request('https://api.example.com/x?access_token=s3cr3t'),
+    });
+    expect(data).toEqual({
+      h: {
+        authorization: '[SCRUBBED]',
+        cookie: '[SCRUBBED]',
+        'proxy-authorization': '[SCRUBBED]',
+        'set-cookie': '[SCRUBBED]',
+        'x-request-id': 'req-1',
+      },
+      request: {
+        method: 'GET',
+        url: 'https://api.example.com/x?access_token=[SCRUBBED]',
+      },
+    });
+    expect(count).toBe(5);
+    expect(scrubbedPaths).toEqual([
+      'h.authorization',
+      'h.cookie',
+      'h.proxy-authorization',
+      'h.set-cookie',
+      'request.url',
+    ]);
+  });
+
+  it('leaves an empty credential header as it is', () => {
+    const { data, count } = new Scrubber({
+      fetchObjects: true,
+      count: true,
+    }).scrub({ h: new Headers({ authorization: '' }) });
+    expect(data).toEqual({ h: { authorization: '' } });
+    expect(count).toBe(0);
+  });
+
+  it('counts a credential header or URL value once with fields and URL_RULE too', () => {
+    const { data, count } = new Scrubber({
+      fields: HEROKU_FIELDS,
+      patterns: [URL_RULE, ...CREDENTIAL_PATTERNS],
+      fetchObjects: true,
+      count: true,
+    }).scrub({
+      request: new Request('https://api.example.com/x?access_token=s3cr3t', {
+        headers: { authorization: 'Bearer abc' },
+      }),
+      h: new Headers({ authorization: 'Bearer abc', cookie: 'sid=1' }),
+    });
+    expect(data).toEqual({
+      request: {
+        method: 'GET',
+        url: 'https://api.example.com/x?access_token=[SCRUBBED]',
+      },
+      h: { authorization: '[SCRUBBED]', cookie: '[SCRUBBED]' },
+    });
+    expect(count).toBe(3);
+  });
+
+  it("scrubs the URL of an Error's request with no patterns", () => {
+    const err = Object.assign(new Error('Request failed with status 401'), {
+      request: new Request('https://api.example.com/x?token=abc123'),
+    });
+    const { data } = new Scrubber({ fetchObjects: true, errors: true }).scrub({
+      err,
+    });
+    expect(JSON.stringify(data)).toContain('?token=[SCRUBBED]');
+    expect(JSON.stringify(data)).not.toContain('abc123');
+  });
+
   it('summarizes Request, Response and URL', () => {
     const request = new Request('https://api.example.com/apps?page=2', {
       method: 'POST',
@@ -596,7 +676,7 @@ describe('fetchObjects', () => {
     expect(data).toEqual({
       request: { method: 'POST', url: 'https://api.example.com/apps?page=2' },
       response: { status: 401, statusText: 'Unauthorized', url: '' },
-      url: 'https://u@example.com/a?b=c',
+      url: 'https://[SCRUBBED]@example.com/a?b=c',
     });
     expect(JSON.stringify(data)).not.toContain('secret body');
     expect(JSON.stringify(data)).not.toContain('hunter2');

@@ -485,7 +485,11 @@ it scans past the cut; a longer one there can be kept in part.
   `authorization` apply; a `Request` becomes `{ method, url }`, a `Response`
   `{ status, statusText, url }`, and a `URL` its string. Bodies are left out.
   They're found anywhere, including on an Error, such as ky's `HTTPError`
-  `request` and `response`. Add `URL_RULE` to `patterns` to scrub the URLs.
+  `request` and `response`. Whatever `fields` and `patterns` say, the
+  `authorization`, `proxy-authorization`, `cookie` and `set-cookie` headers are
+  replaced and the URLs are scrubbed with `URL_RULE`, so a summary shows no more
+  credentials than `{}` did. Use `fields` such as `HEROKU_FIELDS` for other
+  secret headers.
 - `count: true` adds `count` to the result: how many values were replaced. A
   field or path match counts one, and so does each pattern match.
 - `plainObjects: true` builds the output from ordinary objects instead of
