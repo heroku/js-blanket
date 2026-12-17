@@ -307,15 +307,16 @@ like it holds a credential. It splits the name into words, at `_`, `.`, `-`,
 `[`, `]`, whitespace and camelCase, and checks the words rather than substrings:
 
 ```typescript
-import { HEROKU_FIELDS, isSensitiveName, Scrubber } from '@heroku/js-blanket';
+import { isSensitiveName, Scrubber } from '@heroku/js-blanket';
 
 isSensitiveName('DATABASE_URL'); // true
 isSensitiveName('x-api-key'); // true
 isSensitiveName('PGPASSWORD'); // true
 isSensitiveName('max_tokens'); // false
 isSensitiveName('AWS_ACCESS_KEY_ID'); // false
+isSensitiveName('progressToken'); // false
 
-new Scrubber({ fields: [...HEROKU_FIELDS, isSensitiveName] });
+new Scrubber({ fields: [isSensitiveName] });
 ```
 
 A name is sensitive when:
@@ -323,14 +324,24 @@ A name is sensitive when:
 - any word is a secret word, such as `password`, `secret`, `token`,
   `credentials`, `authorization`, `jwt`, `nonce`, `otp`, `saml`, `signature` or
   `sso`, unless a qualifier such as `id`, `type`, `ttl`, `count`, `expires`,
-  `file`, `store` or `helper` follows it (`key_id`, `token_type`,
-  `credential_store`). Token counts (`max_tokens`, `input_tokens`,
-  `cache_read_input_tokens`, `tokens_used`) aren't sensitive;
+  `file`, `store`, `helper`, `url`, `endpoint`, `policy`, `ref`, `algorithm` or
+  `fingerprint` follows it (`key_id`, `token_type`, `credential_store`,
+  `token_url`, `password_policy`, `secret_ref`, `signature_algorithm`). Token
+  counts (`max_tokens`, `input_tokens`, `cache_read_input_tokens`,
+  `tokens_used`) aren't sensitive, and neither are tokens that are cursors or
+  IDs (`next_page_token`, `pageToken`, `continuationToken`, `progressToken`,
+  `cancellationToken`, `idempotency_token`);
 - a word is `key` after another word (`stripe_key`, `secret_key`, `ssh_key`),
   except a key that isn't a secret: `public_key`, `cache_key`, `primary_key`,
   `sort_key`, `partition_key`, `idempotency_key`. A bare `key` isn't sensitive;
-- a one-word name ends in one (`PGPASSWORD`, `authtoken`, `clientsecret`), or is
-  a run-together secret word such as `apikey`, `authkey` or `secretkey`;
+- a one-word name ends in one (`PGPASSWORD`, `authtoken`, `clientsecret`,
+  `sshprivatekey`, `awsaccesskey`), is a run-together secret word such as
+  `apikey`, `authkey` or `secretkey`, or is a secret word run together with a
+  word for what holds it (`tokenvalue`, `sessiondata`);
+- the last word is `code` after a word for a one-time or authorization code,
+  such as `auth`, `oauth`, `mfa`, `otp`, `sms`, `two factor`, `verification`,
+  `reset` or `device` (`auth_code`, `mfaCode`, `heroku-two-factor-code`).
+  `error_code`, `country_code` and `mfa_code_length` aren't sensitive;
 - the last word is `auth`, `cookie`, `dsn`, `pass`, `pwd`, `salt`, `session` or
   a session cookie's name (`sessionid`, `JSESSIONID`, `PHPSESSID`) (`DB_PASS`,
   `SENTRY_DSN`, `Set-Cookie`), or one of those is followed by a word for what
@@ -345,16 +356,22 @@ A name is sensitive when:
   run together, contains a service whose URLs carry credentials (AMQP,
   ClickHouse, database, Elasticsearch, Memcache, Mongo, MySQL, OpenSearch,
   Postgres, Rabbit, Redis): `DATABASE_URL`, `REDIS_TLS_URL`, `REDISCLOUD_URL`,
-  `HEROKU_POSTGRESQL_BLUE_URL`, `MONGODB_URI`, `openSearchUrl`;
+  `HEROKU_POSTGRESQL_BLUE_URL`, `MONGODB_URI`, `openSearchUrl`, and the
+  run-together `redisurl` and `databaseurl`;
 - the word right before `url` is `logplex`, `resource`, `attach` or `sso`,
   Heroku URLs that carry a secret: `logplex_url`, `resource_url`. A bare `url`,
   `callback_url`, `resource_docs_url` and `KAFKA_URL` aren't sensitive.
 
+A name with more than one word that starts with `is`, `has`, `can`, `should`,
+`allow(s)` or `require(s)` is a flag, and isn't sensitive: `has_password`,
+`isSecret`, `requiresToken`.
+
 It matches by word where `HEROKU_FIELDS` matches by substring, so the two
 differ. `HEROKU_FIELDS` scrubs `tokenizer`, `secretary`, `token_type`,
-`password_length` and `max_tokens`, and this doesn't; this covers `stripe_key`,
-`SENTRY_DSN`, `DB_PASS` and `salt`, which `HEROKU_FIELDS` doesn't. Use both to
-get the two together.
+`password_length`, `max_tokens` and `progressToken`, and this doesn't; this
+covers `stripe_key`, `SENTRY_DSN`, `DB_PASS`, `salt` and `mfa_code`, which
+`HEROKU_FIELDS` doesn't. It covers every credential name `HEROKU_FIELDS` is
+meant to, so use `fields: [isSensitiveName]` in place of `HEROKU_FIELDS`.
 
 ### URLs
 
@@ -502,7 +519,11 @@ the most it scans past the cut; a longer one there can be kept in part.
 
 ## Preset Field Lists
 
-Use battle-tested preset field lists for common PII patterns:
+Use battle-tested preset field lists for common PII patterns. For credentials,
+prefer `fields: [isSensitiveName]` (see [Sensitive Names](#sensitive-names)) to
+`HEROKU_FIELDS`, which matches by substring and also scrubs keys that aren't
+secrets, such as `tokenizer`, `max_tokens` and `progressToken`. Either combines
+with `GDPR_FIELDS` and `PCI_FIELDS`:
 
 ```typescript
 import { HEROKU_FIELDS, GDPR_FIELDS, PCI_FIELDS } from '@heroku/js-blanket';
@@ -589,7 +610,6 @@ For logs, a scrubber like this covers objects, Errors and free text:
 ```typescript
 import {
   CREDENTIAL_PATTERNS,
-  HEROKU_FIELDS,
   PII_PATTERNS,
   Scrubber,
   URL_RULE,
@@ -598,7 +618,7 @@ import {
 } from '@heroku/js-blanket';
 
 const logScrubber = new Scrubber({
-  fields: [...HEROKU_FIELDS, isSensitiveName],
+  fields: [isSensitiveName],
   patterns: [
     URL_RULE,
     createNameValueRule(),

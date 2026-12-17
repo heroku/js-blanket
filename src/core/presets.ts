@@ -68,6 +68,11 @@ const CAMEL_CONNECTION_URL = new RegExp(
  *
  * Use this preset to ensure consistent PII handling across Heroku services.
  *
+ * Most entries match any key that contains them, so this also scrubs keys
+ * that aren't secrets, such as `tokenizer`, `max_tokens`, `progressToken` and
+ * `secretName`. For credentials, prefer `fields: [isSensitiveName]`, which
+ * matches by word and covers every name this is meant to.
+ *
  * @example
  * ```typescript
  * import { HEROKU_FIELDS } from '@heroku/js-blanket/core/presets';

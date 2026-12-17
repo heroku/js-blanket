@@ -66,6 +66,21 @@ const TOKEN_COUNTS = new Set([
   'USAGE',
 ]);
 
+/**
+ * Words before `TOKEN` or `TOKENS` that make it an opaque ID rather than a
+ * credential: MCP's `progressToken`, pagination's `nextToken` and
+ * `page_token`, .NET's `cancellationToken`, an `idempotency_token`.
+ */
+const NOT_SECRET_TOKENS = new Set([
+  'CANCELLATION',
+  'CONTINUATION',
+  'IDEMPOTENCY',
+  'NEXT',
+  'PAGE',
+  'PAGINATION',
+  'PROGRESS',
+]);
+
 /** Words after `TOKENS` that make it a count: `tokens_used`. */
 const TOKEN_COUNTS_AFTER = new Set(['REMAINING', 'USED']);
 
@@ -94,16 +109,23 @@ const NOT_SECRET_KEYS = new Set([
 
 /**
  * Endings that make a one-word name sensitive: `PGPASSWORD`, `authtoken`,
- * `accesstoken`, `clientsecret`, `gitcredentials`.
+ * `accesstoken`, `clientsecret`, `gitcredentials`, `awsaccesskey`.
  */
 const SENSITIVE_ENDINGS = [
+  'ACCESSKEY',
   'APIKEY',
+  'AUTHKEY',
   'CREDENTIAL',
   'CREDENTIALS',
+  'ENCRYPTIONKEY',
   'JWT',
+  'MASTERKEY',
   'PASSWD',
   'PASSWORD',
+  'PRIVATEKEY',
   'SECRET',
+  'SECRETKEY',
+  'SIGNINGKEY',
   'TOKEN',
 ];
 
@@ -146,24 +168,17 @@ const HOLDERS = new Set([
 
 /**
  * Two words that together make a name sensitive, unless a qualifier follows:
- * `connection_string`, `config_vars`, `session_id`, `heroku-two-factor-code`,
- * `payment_methods`, and a PKCE or OAuth 1.0 verifier (`code_verifier`,
+ * `connection_string`, `config_vars`, `session_id`, `payment_methods`, and a PKCE or OAuth 1.0 verifier (`code_verifier`,
  * `oauth_verifier`). A bare `verifier` is a sensitive name only in a query
  * string (isSensitiveQueryName), since elsewhere it often names an algorithm.
  */
 const PAIRS = new Set([
-  'AUTH CODE',
-  'AUTH CODES',
   'AUTH HEADER',
   'AUTH HEADERS',
   'CODE VERIFIER',
   'CONFIG VARS',
   'CONNECTION STRING',
   'CONNECTION STRINGS',
-  'FACTOR CODE',
-  'FACTOR CODES',
-  'OAUTH CODE',
-  'OAUTH CODES',
   'OAUTH VERIFIER',
   'PAYMENT METHOD',
   'PAYMENT METHODS',
@@ -175,36 +190,55 @@ const PAIRS = new Set([
 /**
  * Words that, right after a sensitive one, name something about the secret
  * rather than the secret itself: `KEY_COUNT`, `TOKEN_TTL`, `AWS_ACCESS_KEY_ID`,
- * `credential_store`, `jwt_expires_at`. `HEADER` isn't one, since
- * `AUTHORIZATION_HEADER` holds the header's value.
+ * `credential_store`, `jwt_expires_at`, `signature_algorithm`, `secretRef`,
+ * `ssh_key_fingerprint`, and an OAuth `token_url` or
+ * `authorization_endpoint`. `HEADER` isn't one, since `AUTHORIZATION_HEADER`
+ * holds the header's value. A URL that carries a secret, such as
+ * `DATABASE_URL` or `logplex_url`, is matched by its own rule.
  */
 const QUALIFIERS = new Set([
+  'ALG',
+  'ALGORITHM',
+  'CHANGED',
   'COUNT',
   'CREATED',
   'DIR',
   'DISABLED',
   'ENABLED',
+  'ENDPOINT',
   'EXPIRATION',
   'EXPIRES',
   'EXPIRY',
   'FILE',
+  'FINGERPRINT',
   'FORMAT',
   'HELPER',
   'ID',
   'IDS',
+  'LAST',
   'LEN',
   'LENGTH',
   'LIMIT',
   'MANAGER',
+  'METHOD',
   'NAME',
   'PATH',
+  'POLICY',
   'PREFIX',
+  'REF',
+  'REFS',
+  'REQUIRED',
+  'RESET',
   'SIZE',
   'STORE',
   'TIMEOUT',
   'TTL',
   'TYPE',
   'UPDATED',
+  'URI',
+  'URIS',
+  'URL',
+  'URLS',
   'VERSION',
 ]);
 
@@ -240,8 +274,48 @@ const URL_SERVICE = new RegExp(URL_SERVICES.join('|'), 'i');
  */
 const SECRET_URLS = new Set(['ATTACH', 'LOGPLEX', 'RESOURCE', 'SSO']);
 
+/**
+ * First words that make a name a yes-or-no flag rather than a value:
+ * `has_password`, `isSecret`, `requiresToken`.
+ */
+const FLAG_STARTS = new Set([
+  'ALLOW',
+  'ALLOWS',
+  'CAN',
+  'HAS',
+  'IS',
+  'REQUIRE',
+  'REQUIRES',
+  'SHOULD',
+]);
+
 /** URL words, as the last word of a name. */
 const URL_WORDS = new Set(['URI', 'URIS', 'URL', 'URLS']);
+
+/**
+ * Words before `code` that make it a one-time or authorization code:
+ * `auth_code`, `mfaCode`, `heroku-two-factor-code`, `verification_code`.
+ * The secret parameter patterns in CREDENTIAL_PATTERNS use them too.
+ */
+export const CODE_KINDS: ReadonlySet<string> = new Set([
+  'ACCESS',
+  'ACTIVATION',
+  'AUTH',
+  'AUTHORIZATION',
+  'CONFIRMATION',
+  'DEVICE',
+  'FACTOR',
+  'INVITATION',
+  'INVITE',
+  'LOGIN',
+  'MFA',
+  'OAUTH',
+  'OTP',
+  'RESET',
+  'SMS',
+  'USER',
+  'VERIFICATION',
+]);
 
 /**
  * Split a name into upper-case words: at `_`, `.`, `-`, whitespace, `[` and
@@ -267,20 +341,25 @@ function nameWords(name: string): string[] {
  * `DATABASE_URL`, `PGPASSWORD` and `user[password]` are sensitive, while
  * `MAX_TOKENS`, `input_tokens`, `token_type`, `PASSENGERS`, `KEYSPACE`,
  * `public_key`, `cache_key`, a bare `key`, `AWS_ACCESS_KEY_ID`, `author`,
- * `statusCode` and a bare `url` aren't.
+ * `statusCode` and a bare `url` aren't. Run-together names (`sshprivatekey`,
+ * `redisurl`, `tokenvalue`) and one-time codes (`mfa_code`, `auth_code`) are
+ * sensitive; OAuth endpoints (`token_url`), pagination and progress tokens
+ * (`next_page_token`, `progressToken`), flags (`has_password`) and names for
+ * something about a secret (`password_policy`, `secret_ref`) aren't.
  *
  * It matches by word where `HEROKU_FIELDS` matches by substring, so the two
- * differ: `HEROKU_FIELDS` scrubs `tokenizer`, `secretary` and `max_tokens`,
- * and this doesn't; this covers `stripe_key`, `SENTRY_DSN` and `DB_PASS`,
- * which `HEROKU_FIELDS` doesn't. Pass it in `fields`, or to
- * `createNameValueRule`.
+ * differ: `HEROKU_FIELDS` scrubs `tokenizer`, `secretary`, `max_tokens` and
+ * `progressToken`, and this doesn't; this covers `stripe_key`, `SENTRY_DSN`,
+ * `DB_PASS` and `mfa_code`, which `HEROKU_FIELDS` doesn't. It covers every
+ * credential name `HEROKU_FIELDS` is meant to, so pass it in `fields` on its
+ * own, in place of `HEROKU_FIELDS`, or to `createNameValueRule`.
  *
  * @example
  * ```typescript
  * isSensitiveName('DATABASE_URL'); // true
  * isSensitiveName('accessToken'); // true
  * isSensitiveName('token_type'); // false
- * new Scrubber({ fields: [...HEROKU_FIELDS, isSensitiveName] });
+ * new Scrubber({ fields: [isSensitiveName] });
  * ```
  */
 export function isSensitiveName(name: string): boolean {
@@ -317,6 +396,9 @@ function remember(
 /** Whether a name, already split by `nameWords`, is sensitive. */
 function areSensitiveWords(words: readonly string[]): boolean {
   const last = words.length - 1;
+  if (last > 0 && FLAG_STARTS.has(words[0] ?? '')) {
+    return false;
+  }
   return words.some((word, index) => {
     const next = words[index + 1];
     const qualified = next !== undefined && QUALIFIERS.has(next);
@@ -337,6 +419,12 @@ function areSensitiveWords(words: readonly string[]): boolean {
         )
       );
     }
+    if (
+      (word === 'CODE' || word === 'CODES') &&
+      CODE_KINDS.has(words[index - 1] ?? '')
+    ) {
+      return !qualified;
+    }
     if (next !== undefined && PAIRS.has(`${word} ${next}`)) {
       const after = words[index + 2];
       return after === undefined || !QUALIFIERS.has(after);
@@ -350,6 +438,13 @@ function areSensitiveWords(words: readonly string[]): boolean {
         // A bare `key` is too often a map key, and cache_key isn't a secret.
         return before !== undefined && !NOT_SECRET_KEYS.has(before);
       }
+      if (
+        (word === 'TOKEN' || word === 'TOKENS') &&
+        before !== undefined &&
+        NOT_SECRET_TOKENS.has(before)
+      ) {
+        return false;
+      }
       if (word === 'TOKENS') {
         // max_tokens, input_tokens and tokens_used are counts.
         return !(
@@ -359,10 +454,42 @@ function areSensitiveWords(words: readonly string[]): boolean {
       }
       return true;
     }
+    if (index === last && (isOneWordSecretUrl(word) || isOneWordHolder(word))) {
+      return true;
+    }
     return SENSITIVE_ENDINGS.some(
       (ending) => word.length > ending.length && word.endsWith(ending)
     );
   });
+}
+
+/**
+ * Whether one word is a secret URL's name run together: `redisurl`,
+ * `DATABASEURL`, `logplexurl`.
+ */
+function isOneWordSecretUrl(word: string): boolean {
+  const match = /^(.+?)(?:URL|URI)S?$/.exec(word);
+  if (!match?.[1]) {
+    return false;
+  }
+  return SECRET_URLS.has(match[1]) || URL_SERVICE.test(match[1]);
+}
+
+/**
+ * Whether one word is a sensitive word and a holder run together, read the
+ * same as its spaced form: `tokenvalue` like `token_value`, `sessiondata`
+ * like `session_data`. A bare `keyvalue` isn't, as `key_value` isn't.
+ */
+function isOneWordHolder(word: string): boolean {
+  for (const holder of HOLDERS) {
+    if (word.length > holder.length && word.endsWith(holder)) {
+      const before = word.slice(0, -holder.length);
+      if (areSensitiveWords([before]) || areSensitiveWords([before, holder])) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -371,30 +498,6 @@ function areSensitiveWords(words: readonly string[]): boolean {
  * (`sig`), tickets and verifiers.
  */
 const QUERY_LAST_WORD = new Set(['SID', 'SIG', 'TICKET', 'VERIFIER']);
-
-/**
- * Words before `code` that make it a one-time or authorization code. The
- * secret parameter patterns in CREDENTIAL_PATTERNS use them too.
- */
-export const CODE_KINDS: ReadonlySet<string> = new Set([
-  'ACCESS',
-  'ACTIVATION',
-  'AUTH',
-  'AUTHORIZATION',
-  'CONFIRMATION',
-  'DEVICE',
-  'FACTOR',
-  'INVITATION',
-  'INVITE',
-  'LOGIN',
-  'MFA',
-  'OAUTH',
-  'OTP',
-  'RESET',
-  'SMS',
-  'USER',
-  'VERIFICATION',
-]);
 
 /**
  * Whether a query or form parameter name looks like it holds a credential:

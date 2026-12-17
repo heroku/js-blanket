@@ -149,6 +149,28 @@ describe('isSensitiveName', () => {
     'authkey',
     'auth_key',
     'AuthKey',
+    // Compound key names and service URLs run together in one word
+    'privatekey',
+    'sshprivatekey',
+    'awsaccesskey',
+    'SECRETKEY',
+    'redisurl',
+    'DATABASEURL',
+    'logplexurl',
+    // One-time and authorization codes, as in a query string
+    'auth_code',
+    'mfa_code',
+    'mfaCode',
+    'verification_code',
+    'reset_code',
+    'heroku-two-factor-code',
+    // A password reset token is still a token
+    'password_reset_token',
+    // A secret word and a holder run together
+    'tokenvalue',
+    'secretvalue',
+    'authorizationheader',
+    'sessiondata',
   ])('%j is sensitive', (name) => {
     expect(isSensitiveName(name)).toBe(true);
   });
@@ -239,6 +261,39 @@ describe('isSensitiveName', () => {
     '',
     'app',
     'stack',
+    // OAuth endpoints, named after what they hand out
+    'token_url',
+    'tokenUrl',
+    'token_endpoint',
+    'authorization_endpoint',
+    'authorizationUrl',
+    // Opaque IDs called tokens
+    'progressToken',
+    'nextToken',
+    'next_page_token',
+    'pageToken',
+    'continuationToken',
+    'cancellationToken',
+    'idempotency_token',
+    // Flags, and names for something about a secret
+    'has_password',
+    'isSecret',
+    'requiresToken',
+    'password_reset_required',
+    'passwordLastChanged',
+    'password_policy',
+    'secret_ref',
+    'secretRef',
+    'signature_algorithm',
+    'signatureAlgorithm',
+    'signature_method',
+    'ssh_key_fingerprint',
+    'mfa_code_length',
+    'error_code',
+    'country_code',
+    'keyvalue',
+    'metadata',
+    'statusvalue',
   ])('%j is not sensitive', (name) => {
     expect(isSensitiveName(name)).toBe(false);
   });
@@ -397,6 +452,10 @@ describe('isSensitiveName', () => {
       'cookie_secure',
       'api_key_id',
       'redis_url_count',
+      'progressToken',
+      'token_url',
+      'has_password',
+      'secret_ref',
     ])(
       'HEROKU_FIELDS scrubs %j by substring, isSensitiveName does not',
       (name) => {
@@ -404,6 +463,17 @@ describe('isSensitiveName', () => {
         expect(isSensitiveName(name)).toBe(false);
       }
     );
+
+    it.each([
+      'awsaccesskey',
+      'redisurl',
+      'mfa_code',
+      'KVS_ENCRYPTION_DATA_KEYS',
+      'SENTRY_DSN',
+    ])('isSensitiveName scrubs %j, HEROKU_FIELDS does not', (name) => {
+      expect(matchesPreset(name)).toBe(false);
+      expect(isSensitiveName(name)).toBe(true);
+    });
 
     it.each([
       'resource_docs_url',
