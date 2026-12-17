@@ -1,19 +1,38 @@
+import { pemLine } from './pem.js';
+import { CODE_KINDS, NOT_SECRET_TOKENS } from './sensitive-names.js';
+
 /**
  * JSON Web Tokens, signed or not (`eyJ….eyJ….`), shared by PII_PATTERNS and
  * CREDENTIAL_PATTERNS. A JWT can start a word or follow up to 64 word
  * characters and dashes at the start of one (`Bearer-eyJ…`, `jwt_eyJ…`), so
  * each run of word characters is scanned from at most a few dozen places and
  * the cost stays linear on input like `eyJ-eyJ-…`. The segments are
- * unbounded, so a JWT of any length is replaced in full.
+ * unbounded, so a JWT of any length is replaced in full when the whole text
+ * is scanned. scrubText with `maxLength` scans 16,384 characters past its
+ * cut, so a longer JWT that crosses the cut can be kept in part.
  */
 const JWT_SOURCE =
   '(?<=(?:^|[^\\w-])[\\w-]{0,64})eyJ[\\w-]+\\.eyJ[\\w-]+\\.[\\w-]*';
 
 /**
+ * An OAuth authorization or one-time code parameter: `code` on its own, or
+ * after one of URL_RULE's code words (`auth_code`, `deviceCode`,
+ * `user[otp_code]`). `error_code`, `statusCode` and `code_challenge` aren't.
+ */
+const CODE_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}[-_.[])?(?:${[...CODE_KINDS].join('|')})[-_]?)?code`;
+
+/**
+ * `token` at the end of a parameter name, unless a word from NOT_SECRET_TOKENS
+ * comes right before it: `next_page_token`, `pageToken` and `progressToken`
+ * are cursors and IDs, not credentials.
+ */
+const TOKEN_PARAM_END = String.raw`(?<!(?:${[...NOT_SECRET_TOKENS].join('|')})[-_.]?)token`;
+
+/**
  * The name and value of a secret query or form parameter, shared by the two
  * parameter patterns in CREDENTIAL_PATTERNS.
  */
-const SECRET_PARAM_NAME = String.raw`(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?)(?:\]|%5D)?|sig)`;
+const SECRET_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}(?:${TOKEN_PARAM_END}|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?|verifier)|${CODE_PARAM_NAME})(?:\]|%5D)?|sig)`;
 const SECRET_PARAM_VALUE = String.raw`[^\s&#;"'\x60<>()[\]{}]{1,16384}`;
 
 /**
@@ -42,8 +61,9 @@ export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
  * and Salesforce tokens; JWTs; Authorization, Cookie, Set-Cookie, X-Api-Key
  * and Heroku-Two-Factor-Code header values; `Bearer`/`Basic` credentials; the
  * password in a URL; and secret query and form parameters such as
- * `access_token=` or `X-Amz-Signature=`. Each pattern matches only the secret,
- * so `Bearer abc123…` becomes `Bearer [SCRUBBED]` and
+ * `access_token=`, an OAuth `code=` or `code_verifier=`, or
+ * `X-Amz-Signature=`. Each pattern matches only the secret, so
+ * `Bearer abc123…` becomes `Bearer [SCRUBBED]` and
  * `postgres://user:pass@host` becomes `postgres://[SCRUBBED]@host`. An
  * Authorization value with any scheme other than Bearer or Basic is replaced
  * up to the end of the header value, since its credential can span several
@@ -80,7 +100,10 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // body and the END line are replaced. A key cut off before its END line is
   // replaced to the end of its base64. The body may be JSON-escaped (`\\n`)
   // or split across lines by util.inspect (`'…\\n' +`).
-  /(?<=-----BEGIN (?:[A-Z\d]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----)(?:[\w\s+/=:,\\']|-(?!----)){1,16384}(?:-----END (?:[A-Z\d]+ ){0,4}PRIVATE KEY(?: BLOCK)?-----)?/g,
+  new RegExp(
+    String.raw`(?<=${pemLine('BEGIN')})(?:[\w\s+/=:,\\']|-(?!----)){1,16384}(?:${pemLine('END')})?`,
+    'g'
+  ),
 
   // Authorization header values, in header, JSON, or object-literal form:
   // `Authorization: Bearer x`, `"authorization":"x"` or `authorization: 'x'`.
@@ -126,10 +149,13 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   /(?<=\bcookie["']?\s{0,8}=\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[&]))(?:;[ \t]{1,8}|[^\s"&]){0,16384}/gi,
   /(?<=\b(?:x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8})(?![\s"'])(?:"[^"\r\n]{0,16384}"|[^\r\n"'()[\]<>{}&]){1,16384}/gi,
 
-  // Standalone Bearer values. The two lookaheads skip values that are all
-  // lowercase or all uppercase letters after the first character, which are
-  // words rather than credentials.
-  /(?<=\b(?:[Bb]earer|BEARER)\s{1,8})(?=[\w.~+/=-][a-z]{0,16384}[A-Z\d_.~+/=-])(?=[\w.~+/=-][A-Z]{0,16384}[a-z\d_.~+/=-])[\w.~+/=-]{8,16384}/g,
+  // Standalone Bearer values, up to the next whitespace, quote, backslash or
+  // `<` `>`, so a token with characters outside RFC 6750's set is replaced
+  // whole. The value doesn't end in punctuation such as `.` `,` or `)`, so
+  // the end of a sentence is kept. The two lookaheads skip values that are
+  // all lowercase or all uppercase letters after the first character, not
+  // counting trailing punctuation, which are words rather than credentials.
+  /(?<=\b(?:[Bb]earer|BEARER)\s{1,8})(?!\[)(?=[^\s"'\\<>][a-z]{0,16384}(?:[^\s"'\\<>a-z.,;:!?)\]}]|[.,;:!?)\]}]{1,16384}[^\s"'\\<>.,;:!?)\]}]))(?=[^\s"'\\<>][A-Z]{0,16384}(?:[^\s"'\\<>A-Z.,;:!?)\]}]|[.,;:!?)\]}]{1,16384}[^\s"'\\<>.,;:!?)\]}]))[^\s"'\\<>]{7,16383}[^\s"'\\<>.,;:!?)\]}]/g,
 
   // Standalone Basic values (base64 of user:password).
   /(?<=\b(?:[Bb]asic|BASIC)\s{1,8})(?=[A-Za-z\d+/][a-z]{0,16384}[A-Z\d+/=])(?=[A-Za-z\d+/][A-Z]{0,16384}[a-z\d+/=])[A-Za-z\d+/]{8,16384}={0,2}/g,
@@ -146,12 +172,15 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
 
   // The value of a query, fragment or form parameter whose name ends in
   // token, secret, secret key, password, passwd, password confirmation, api
-  // key, signature or credential, or is `sig`: `?access_token=…`,
-  // `#id_token=…`, `&X-Amz-Signature=…`, `user[password]=…`, or a form body
-  // `password=…&user=…`. Names that only start with one, like `max_tokens` or
-  // `token_type`, are left alone. The name must start the text or follow `?`,
-  // `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is left alone. The
-  // value stops at the next separator, whitespace, quote or bracket.
+  // key, signature, credential or verifier, is an OAuth or one-time code (see
+  // CODE_PARAM_NAME), or is `sig`: `?access_token=…`, `#id_token=…`,
+  // `?code=…`, `&code_verifier=…`, `&X-Amz-Signature=…`, `user[password]=…`,
+  // or a form body `password=…&user=…`. Names that only start with one, like
+  // `max_tokens` or `token_type`, are left alone, and so are pagination and
+  // progress tokens (`next_page_token`, `pageToken`, `progressToken`). The name must start the
+  // text or follow `?`, `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is
+  // left alone. The value stops at the next separator, whitespace, quote or
+  // bracket.
   new RegExp(
     `(?<=(?:^|[?#&;])${SECRET_PARAM_NAME}=)${SECRET_PARAM_VALUE}`,
     'gi'
@@ -187,23 +216,13 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   /HRKU-[\w-]{1,16384}/g,
 ]);
 
-/**
- * The username in a home-directory path: `/Users/<name>/`, `/home/<name>/`,
- * WSL's `/mnt/c/Users/<name>/`, `C:\Users\<name>\`,
- * `C:\Documents and Settings\<name>\`, and their `file://` and `\\?\` forms.
- * Only the name is replaced, so `/Users/[SCRUBBED]/proj/index.js:1:2` still
- * shows where a stack frame is. Windows paths match in any case.
- *
- * A name with spaces is replaced up to the next `/` or `\`; with no separator
- * after it, only its first word is. A path matches only where one starts: at
- * the start of a line, after whitespace, a quote, `(`, `[`, `{`, `=`, `,`,
- * `:`, `;`, `|` or `>`, or after `file://`. A URL path like
- * `https://example.com/home/page` is left alone.
- *
- * The Scrubber applies these to the text of Errors when the `errors` option
- * is on, whatever `patterns` is set to.
- */
-export const HOME_PATH_PATTERNS: readonly RegExp[] = Object.freeze([
-  /(?<=(?:^|[\s('"`[{=,:;|>]|file:\/\/)\/(?:Users|home|mnt\/[a-z]\/[Uu]sers)\/)(?:[^\s/\\'"`()<>:|]+(?: [^\s/\\'"`()<>:|]+)*(?=[/\\])|[^\s/\\'"`()<>:|]+)/gm,
-  /(?<=(?:^|[\s('"`[{=,:;|>]|file:\/\/\/|\\\\\?\\)[a-z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/))(?:[^\s/\\'"`()<>:|]+(?: [^\s/\\'"`()<>:|]+)*(?=[/\\])|[^\s/\\'"`()<>:|]+)/gim,
-]);
+export { createNameValueRule } from './text-rules/name-value.js';
+export type { NameValueRuleOptions } from './text-rules/name-value.js';
+export { URL_RULE } from './text-rules/url.js';
+export { createKnownValuesRule } from './text-rules/known-values.js';
+export type { KnownValuesRuleOptions } from './text-rules/known-values.js';
+export {
+  HOME_PATH_PATTERNS,
+  createLocalPathRule,
+} from './text-rules/local-paths.js';
+export type { LocalPathRuleOptions } from './text-rules/local-paths.js';

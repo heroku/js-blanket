@@ -6,10 +6,56 @@ import {
   createRedactor,
   CREDENTIAL_PATTERNS,
   HEROKU_FIELDS,
+  HOME_PATH_PATTERNS,
   PII_PATTERNS,
+  URL_RULE,
+  createNameValueRule,
+  createKnownValuesRule,
+  createLocalPathRule,
+  isSensitiveName,
 } from './index.js';
+import * as api from './index.js';
 
 describe('js-blanket', () => {
+  it('exports the name tests and URL scrubbing', () => {
+    expect(isSensitiveName('DATABASE_URL')).to.be.true;
+    expect(
+      new Scrubber({ patterns: [URL_RULE] }).scrubText('/x?token=a').text
+    ).to.equal('/x?token=[SCRUBBED]');
+  });
+
+  it('keeps internal helpers and dropped names out of the API', () => {
+    for (const name of [
+      'isSensitiveQueryName',
+      'NAME_VALUE_RULES',
+      'TELEMETRY_PATTERNS',
+    ]) {
+      expect(api).not.toHaveProperty(name);
+    }
+  });
+
+  it('exports the name/value and known-value rules', () => {
+    const scrubber = new Scrubber({
+      patterns: [
+        createKnownValuesRule(['known-value'], { minLength: 8 }),
+        createNameValueRule(),
+        ...CREDENTIAL_PATTERNS,
+        ...PII_PATTERNS,
+        ...HOME_PATH_PATTERNS,
+      ],
+    });
+    expect(
+      scrubber.scrubText('API_TOKEN=abc\nsaw known-value for a@b.co').text
+    ).to.equal('API_TOKEN=[SCRUBBED]\nsaw [SCRUBBED] for [SCRUBBED]');
+  });
+
+  it('exports the local path rule', () => {
+    const scrubber = new Scrubber({
+      patterns: [createLocalPathRule({ homedir: '/srv/jane' })],
+    });
+    expect(scrubber.scrubText('open /srv/jane/x').text).to.equal('open ~/x');
+  });
+
   it('creates and uses Scrubber instances for field-based scrubbing', () => {
     expect(Scrubber).to.be.a('function');
     const scrubber = new Scrubber({ fields: ['password'] });
@@ -111,6 +157,12 @@ describe('js-blanket', () => {
       'clickHouseUrl',
       'databaseReadUrl',
       'redis-replica-url',
+      'logplexUrl',
+      'attachUrl',
+      'elasticsearchUrl',
+      'elasticSearchUrl',
+      'openSearchUrl',
+      'ssoUrl',
       'connectionString',
       'connection-string',
       'jwt',
@@ -119,6 +171,40 @@ describe('js-blanket', () => {
       'git_jwt',
       'MCP_JWT',
     ];
+    const { data } = scrubber.scrub(
+      Object.fromEntries(keys.map((key) => [key, 'secret']))
+    );
+    for (const key of keys) {
+      expect(data[key], key).to.equal('[SCRUBBED]');
+    }
+  });
+
+  it('scrubs the snake_case URL keys of every service isSensitiveName knows', () => {
+    const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
+    const keys = [
+      'DATABASE_URL',
+      'CLEARDB_DATABASE_URL',
+      'REDISCLOUD_URL',
+      'CLOUDAMQP_URL',
+      'RABBIT_URL',
+      'ELASTICSEARCH_URL',
+      'OPENSEARCH_URL',
+      'MEMCACHE_URL',
+      'attach-url',
+      'Logplex_Url',
+    ];
+    const { data } = scrubber.scrub(
+      Object.fromEntries(keys.map((key) => [key, 'secret']))
+    );
+    for (const key of keys) {
+      expect(data[key], key).to.equal('[SCRUBBED]');
+      expect(isSensitiveName(key), key).to.be.true;
+    }
+  });
+
+  it('scrubs the logplex, resource and attach URL keys with no separator', () => {
+    const scrubber = new Scrubber({ fields: HEROKU_FIELDS });
+    const keys = ['logplexurl', 'ResourceURL', 'attachurl', 'LOGPLEXURL'];
     const { data } = scrubber.scrub(
       Object.fromEntries(keys.map((key) => [key, 'secret']))
     );

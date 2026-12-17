@@ -1,4 +1,57 @@
 /**
+ * A field matcher: a string (case-insensitive substring of the key), a RegExp
+ * tested against the key, or a function given the key that returns whether
+ * its value is sensitive, such as `isSensitiveName`.
+ */
+export type FieldMatcher = string | RegExp | ((key: string) => boolean);
+
+/**
+ * A text rule: scrubbing that a single RegExp can't express, such as the
+ * rules from `createNameValueRule`, which replace a value only when its name
+ * is sensitive.
+ * Pass one in `patterns` alongside RegExps.
+ *
+ * `apply` gets the text and a `replace` function, and returns the new text.
+ * Call `replace` with each secret the rule finds and put what it returns in
+ * place of the secret. `replace` returns the Scrubber's replacement, or the
+ * secret unchanged when it's already scrubbed text (the replacement, or
+ * `name=` pairs of it), and counts only the replacements. Calling it is how a
+ * rule's replacements reach `scrubbed`, `scrubbedPaths` and `count`.
+ * `apply` must return a string; anything else throws a TypeError.
+ *
+ * `replace` uses only its first argument, so it can be passed straight to
+ * `String.prototype.replace` as below. To put something other than the
+ * Scrubber's replacement in place of a secret, such as `~` for a home
+ * directory, call `replaceWith(secret, replacement)` instead: it skips
+ * already-scrubbed text and counts the same way, and tells `scrubText` how
+ * much longer the replacement made the text, which it needs to place a
+ * `maxLength` cut safely. With `scrubText`'s `maxLength`,
+ * `apply` may be given only the start of the text, a little past the cut, so
+ * a match longer than 16,384 characters that crosses the cut can be kept in
+ * part.
+ *
+ * @example
+ * ```typescript
+ * const pin: TextRule = {
+ *   name: 'pin',
+ *   apply: (text, replace) =>
+ *     text.replace(/(?<=\bPIN )\d{4,8}\b/g, replace),
+ * };
+ * new Scrubber({ patterns: [pin] }).scrubText('PIN 1234').text;
+ * // 'PIN [SCRUBBED]'
+ * ```
+ */
+export interface TextRule {
+  /** A name for the rule, for error messages and debugging. */
+  readonly name?: string;
+  apply(
+    text: string,
+    replace: (secret: string) => string,
+    replaceWith: (secret: string, replacement: string) => string
+  ): string;
+}
+
+/**
  * Configuration for the Scrubber
  *
  * Defines how the scrubber should identify and replace sensitive data.
@@ -53,11 +106,12 @@ export interface ScrubConfig {
    *   'password',           // Matches 'password', 'Password', 'old_password', etc.
    *   'apiToken',           // Matches 'apiToken', 'api_token', etc.
    *   /api[-_]?key/i,       // Regex: matches 'api_key', 'api-key', 'apikey' (case insensitive)
-   *   /^secret$/            // Exact match: only 'secret', not 'my_secret'
+   *   /^secret$/,           // Exact match: only 'secret', not 'my_secret'
+   *   isSensitiveName       // A function: (key) => boolean
    * ]
    * ```
    */
-  fields?: readonly (string | RegExp)[];
+  fields?: readonly FieldMatcher[];
 
   /**
    * Path-based scrubbing: matches specific dot-notation paths
@@ -85,6 +139,9 @@ export interface ScrubConfig {
    *
    * **Note**: Patterns are applied to string values only, not to field names or paths.
    *
+   * An entry can also be a `TextRule` (see `createNameValueRule` and
+   * `URL_RULE`). Entries run in order, each on the output of the one before.
+   *
    * @example
    * ```typescript
    * patterns: [
@@ -94,7 +151,7 @@ export interface ScrubConfig {
    * ]
    * ```
    */
-  patterns?: readonly RegExp[];
+  patterns?: readonly (RegExp | TextRule)[];
 
   /**
    * Replacement string for scrubbed values
@@ -157,10 +214,11 @@ export interface ScrubConfig {
    * When `true`, an Error under any key (or passed to `scrub` itself) becomes
    * a plain object with its `name`, `message` and `stack`, its own enumerable
    * properties (such as `code`), its `cause`, and an AggregateError's
-   * `errors`. The username in home-directory paths in those strings is
-   * scrubbed (see `HOME_PATH_PATTERNS`), and then they are scrubbed like any
-   * other value, so `fields` and `patterns` apply to them. A field or path
-   * match on the Error's own key still replaces the whole Error.
+   * `errors`. The username in home-directory paths, and UNC paths whole, in
+   * those strings are scrubbed (see `HOME_PATH_PATTERNS`), and then they are
+   * scrubbed like any other value, so `fields` and `patterns` apply to them.
+   * A field or path match on the Error's own key still replaces the whole
+   * Error.
    *
    * The output for an Error is a null-prototype object, not an Error. With
    * `recursive: false`, or where an Error's properties would be past
@@ -185,6 +243,37 @@ export interface ScrubConfig {
    * @default 8
    */
   maxErrorDepth?: number;
+
+  /**
+   * Summarize fetch API objects, which otherwise copy to `{}`: a `Headers`
+   * becomes an object of its entries (a repeated name's values joined with
+   * `', '`), so `fields` such as `authorization` apply to it; a `Request`
+   * becomes `{ method, url }`, a `Response` `{ status, statusText, url }`, and
+   * a `URL` its string. Their bodies and other properties are left out. They're
+   * recognized wherever they are, including on an Error's own properties, such
+   * as ky's `HTTPError` `request` and `response`, from the global fetch API or
+   * any other implementation that tags them the same way (`Symbol.toStringTag`).
+   *
+   * So that a summary shows no more credentials than the `{}` it replaces,
+   * the `authorization`, `proxy-authorization`, `cookie` and `set-cookie`
+   * headers are replaced, and the URLs are scrubbed with `URL_RULE`, whatever
+   * `fields` and `patterns` say. Use `fields` such as `HEROKU_FIELDS` for
+   * other secret headers. With `recursive: false`, objects are copied as when
+   * this is off.
+   *
+   * @default false
+   */
+  fetchObjects?: boolean | undefined;
+
+  /**
+   * Build the output from ordinary objects instead of null-prototype ones, so
+   * `util.inspect` and `console.log` don't print `[Object: null prototype]`.
+   * A `__proto__` key is still kept as an own property, so the output can't
+   * change an object's prototype.
+   *
+   * @default false
+   */
+  plainObjects?: boolean | undefined;
 }
 
 /**
@@ -234,4 +323,71 @@ export interface ScrubResult<T> {
    * ```
    */
   scrubbedPaths: string[];
+
+  /**
+   * How many values were replaced. A field or path match counts one, and so
+   * does each pattern match. A match that is already scrubbed text isn't
+   * replaced and doesn't count.
+   */
+  count: number;
+}
+
+/** Options for `Scrubber.scrubText`. */
+export interface ScrubTextOptions {
+  /**
+   * The most characters to keep. Longer text is scanned somewhat past the cut
+   * (at least 16,384 characters, the longest match of the built-in patterns),
+   * so a credential that crosses the cut is still replaced, and then cut, with
+   * `truncatedMarker` added. Scanning time grows with the length scanned, so
+   * this also bounds the work for very long text. The output is at most
+   * `maxLength` characters plus the marker, and is shorter when scrubbing
+   * shortened the text scanned: about as many characters fewer as the
+   * replacements saved, up to an eighth of `maxLength`. Past that, a longer
+   * window is scanned to make up the rest. A cut never splits a replacement.
+   * Text that already ends in a string `truncatedMarker` and is at most
+   * `maxLength` before it, such as output of an earlier `scrubText` call, is
+   * scrubbed without being cut again.
+   *
+   * A JWT is matched at any length, so one longer than the margin that crosses
+   * the cut can be kept in part. Its signature, past the cut, is dropped. The
+   * same goes for a TextRule or RegExp of your own whose match can be longer
+   * than the margin.
+   */
+  maxLength?: number | undefined;
+
+  /**
+   * Added to text cut at `maxLength`: a string, or a function given how many
+   * characters were left out (the length of the text less the length kept)
+   * that returns one.
+   *
+   * @default ' [truncated]'
+   */
+  truncatedMarker?: string | ((omitted: number) => string) | undefined;
+}
+
+/** The result of `Scrubber.scrubText`. */
+export interface ScrubTextResult {
+  /** The scrubbed text. */
+  text: string;
+  /** Whether anything was replaced. */
+  scrubbed: boolean;
+  /**
+   * How many values were replaced, including any in the part scanned past a
+   * `maxLength` cut.
+   */
+  count: number;
+}
+
+/**
+ * The result of running the patterns over one string. Internal: not
+ * exported from the package.
+ */
+export interface PatternResult {
+  text: string;
+  count: number;
+  /**
+   * How much longer the replacements made the text, summed over those that
+   * made it longer.
+   */
+  growth: number;
 }

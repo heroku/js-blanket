@@ -365,6 +365,7 @@ describe('Scrubber', () => {
         data: 'was [REDACTED]',
         scrubbed: false,
         scrubbedPaths: [],
+        count: 0,
       });
     });
 
@@ -674,6 +675,7 @@ describe('Scrubber', () => {
           data: { err: { code: 'E1' }, plain: {} },
           scrubbed: false,
           scrubbedPaths: [],
+          count: 0,
         });
       }
     });
@@ -697,6 +699,7 @@ describe('Scrubber', () => {
         data: { err: {} },
         scrubbed: false,
         scrubbedPaths: [],
+        count: 0,
       });
     });
 
@@ -1155,6 +1158,7 @@ describe('Scrubber', () => {
           data: input,
           scrubbed: false,
           scrubbedPaths: [],
+          count: 0,
         });
       });
     });

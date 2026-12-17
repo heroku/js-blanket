@@ -165,6 +165,19 @@ describe('CREDENTIAL_PATTERNS', () => {
       );
     });
 
+    it('scrubs a Negotiate or NTLM value', () => {
+      const blob = ['TlRMTVNTUAAB', 'AAAAB4IIog'].join('');
+      expect(scrub(`Authorization: Negotiate ${blob}==`)).to.equal(
+        'Authorization: Negotiate [SCRUBBED]'
+      );
+      expect(scrub(`Authorization: NTLM ${blob}==`)).to.equal(
+        'Authorization: NTLM [SCRUBBED]'
+      );
+      expect(scrub(`{"authorization":"Negotiate ${blob}=="}`)).to.equal(
+        '{"authorization":"Negotiate [SCRUBBED]"}'
+      );
+    });
+
     it('scrubs a Digest parameter containing & inside quotes', () => {
       expect(
         scrub('Authorization: Digest uri="/a?x=1&y=2", response="deadbeef0123"')
@@ -258,6 +271,38 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(scrub('BASIC dXNlcjpwYXNzd29yZA==')).to.equal('BASIC [SCRUBBED]');
     });
 
+    it('scrubs a whole Bearer value with characters outside RFC 6750', () => {
+      expect(
+        scrub('authorization failed: Bearer abc:def-secret!value')
+      ).to.equal('authorization failed: Bearer [SCRUBBED]');
+      expect(scrub('sent Bearer HRKU-abc!def,ghi to the API')).to.equal(
+        'sent Bearer [SCRUBBED] to the API'
+      );
+    });
+
+    it('keeps punctuation after a Bearer value', () => {
+      for (const [text, expected] of [
+        ['rejected Bearer abc123def456.', 'rejected Bearer [SCRUBBED].'],
+        ['(sent Bearer abc123def456)', '(sent Bearer [SCRUBBED])'],
+        ['Bearer abc123def456, then', 'Bearer [SCRUBBED], then'],
+        ['tried Bearer abc:def-secret!', 'tried Bearer [SCRUBBED]!'],
+      ] as const) {
+        expect(scrub(text)).to.equal(expected);
+      }
+    });
+
+    it('stops a Bearer value at a backslash, so a JSON-escaped quote is kept', () => {
+      expect(scrub('{"error":"rejected \\"Bearer abc123def456\\""}')).to.equal(
+        '{"error":"rejected \\"Bearer [SCRUBBED]\\""}'
+      );
+    });
+
+    it('leaves a Bearer value that is already scrubbed alone', () => {
+      expect(scrub('sent Bearer [SCRUBBED]!')).to.equal(
+        'sent Bearer [SCRUBBED]!'
+      );
+    });
+
     it('leaves short and all-lowercase values alone', () => {
       for (const text of [
         'sent Bearer abc123',
@@ -279,6 +324,9 @@ describe('CREDENTIAL_PATTERNS', () => {
         'BASIC AUTHENTICATION FAILED',
         'BEARER AUTHENTICATION REQUIRED',
         'Bearer AUTHENTICATION',
+        'Bearer AUTHENTICATION, or',
+        'the bearer authentication.',
+        'Bearer authentication failed: retry',
       ]) {
         expect(scrub(text)).to.equal(text);
       }
@@ -458,7 +506,7 @@ describe('CREDENTIAL_PATTERNS', () => {
           'GET https://api.example.com/cb?code=abc&access_token=s3cr3t&state=x'
         )
       ).to.equal(
-        'GET https://api.example.com/cb?code=abc&access_token=[SCRUBBED]&state=x'
+        'GET https://api.example.com/cb?code=[SCRUBBED]&access_token=[SCRUBBED]&state=x'
       );
       expect(
         scrub('redirect to https://app.example.com/#id_token=abc.def')
@@ -500,9 +548,47 @@ describe('CREDENTIAL_PATTERNS', () => {
       );
     });
 
+    it('scrubs OAuth and one-time codes and verifiers', () => {
+      expect(
+        scrub(
+          'GET /cb?code=AbC123xyz&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p&state=q'
+        )
+      ).to.equal('GET /cb?code=[SCRUBBED]&code_verifier=[SCRUBBED]&state=q');
+      expect(
+        scrub(
+          '#auth_code=a&deviceCode=b&user[otp_code]=c&OTP-CODE=d&oauth_verifier=e'
+        )
+      ).to.equal(
+        '#auth_code=[SCRUBBED]&deviceCode=[SCRUBBED]&user[otp_code]=[SCRUBBED]&OTP-CODE=[SCRUBBED]&oauth_verifier=[SCRUBBED]'
+      );
+      expect(scrub('request body: code=abc&grant_type=x')).to.equal(
+        'request body: code=[SCRUBBED]&grant_type=x'
+      );
+    });
+
+    it('leaves other codes alone', () => {
+      for (const text of [
+        '?error_code=E42&statusCode=500&code_challenge=abc&promo_code=x&superuser_code=y',
+        'status=500 code=E123 request_id=abc',
+        'exit code=1',
+        '{"body":"code=abc"}',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+
     it('leaves parameters whose name only starts with a secret word alone', () => {
       const text = '?max_tokens=100&password_policy=strict&token_type=bearer';
       expect(scrub(text)).to.equal(text);
+    });
+
+    it('leaves pagination and progress tokens alone', () => {
+      const text =
+        '?next_page_token=abc&pageToken=def&progressToken=p1&nextToken=n&continuation_token=c';
+      expect(scrub(text)).to.equal(text);
+      expect(scrub('?page=2&access_token=abc&csrf_token=def')).to.equal(
+        '?page=2&access_token=[SCRUBBED]&csrf_token=[SCRUBBED]'
+      );
     });
 
     it('scrubs a form body inside other text', () => {
@@ -634,6 +720,9 @@ describe('CREDENTIAL_PATTERNS', () => {
       `Basic ${'a'.repeat(200_000)}`,
       `x://${':'.repeat(200_000)}`,
       'Bearer '.repeat(30_000),
+      `Bearer ${':'.repeat(200_000)}`,
+      `Bearer a${'.'.repeat(200_000)}`,
+      `Bearer ${'aB'.repeat(100_000)}`,
       'authorization: '.repeat(15_000),
       `authorization: Digest ${'"a'.repeat(100_000)}`,
       `authorization: "${'\\'.repeat(200_000)}`,
