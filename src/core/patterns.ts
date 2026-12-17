@@ -1,4 +1,5 @@
 import { pemLine } from './pem.js';
+import { CODE_KINDS } from './sensitive-names.js';
 
 /**
  * JSON Web Tokens, signed or not (`eyJ….eyJ….`), shared by PII_PATTERNS and
@@ -12,10 +13,17 @@ const JWT_SOURCE =
   '(?<=(?:^|[^\\w-])[\\w-]{0,64})eyJ[\\w-]+\\.eyJ[\\w-]+\\.[\\w-]*';
 
 /**
+ * An OAuth authorization or one-time code parameter: `code` on its own, or
+ * after one of URL_RULE's code words (`auth_code`, `deviceCode`,
+ * `user[otp_code]`). `error_code`, `statusCode` and `code_challenge` aren't.
+ */
+const CODE_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}[-_.[])?(?:${[...CODE_KINDS].join('|')})[-_]?)?code`;
+
+/**
  * The name and value of a secret query or form parameter, shared by the two
  * parameter patterns in CREDENTIAL_PATTERNS.
  */
-const SECRET_PARAM_NAME = String.raw`(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?)(?:\]|%5D)?|sig)`;
+const SECRET_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?|verifier)|${CODE_PARAM_NAME})(?:\]|%5D)?|sig)`;
 const SECRET_PARAM_VALUE = String.raw`[^\s&#;"'\x60<>()[\]{}]{1,16384}`;
 
 /**
@@ -44,8 +52,9 @@ export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
  * and Salesforce tokens; JWTs; Authorization, Cookie, Set-Cookie, X-Api-Key
  * and Heroku-Two-Factor-Code header values; `Bearer`/`Basic` credentials; the
  * password in a URL; and secret query and form parameters such as
- * `access_token=` or `X-Amz-Signature=`. Each pattern matches only the secret,
- * so `Bearer abc123…` becomes `Bearer [SCRUBBED]` and
+ * `access_token=`, an OAuth `code=` or `code_verifier=`, or
+ * `X-Amz-Signature=`. Each pattern matches only the secret, so
+ * `Bearer abc123…` becomes `Bearer [SCRUBBED]` and
  * `postgres://user:pass@host` becomes `postgres://[SCRUBBED]@host`. An
  * Authorization value with any scheme other than Bearer or Basic is replaced
  * up to the end of the header value, since its credential can span several
@@ -154,12 +163,14 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
 
   // The value of a query, fragment or form parameter whose name ends in
   // token, secret, secret key, password, passwd, password confirmation, api
-  // key, signature or credential, or is `sig`: `?access_token=…`,
-  // `#id_token=…`, `&X-Amz-Signature=…`, `user[password]=…`, or a form body
-  // `password=…&user=…`. Names that only start with one, like `max_tokens` or
-  // `token_type`, are left alone. The name must start the text or follow `?`,
-  // `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is left alone. The
-  // value stops at the next separator, whitespace, quote or bracket.
+  // key, signature, credential or verifier, is an OAuth or one-time code (see
+  // CODE_PARAM_NAME), or is `sig`: `?access_token=…`, `#id_token=…`,
+  // `?code=…`, `&code_verifier=…`, `&X-Amz-Signature=…`, `user[password]=…`,
+  // or a form body `password=…&user=…`. Names that only start with one, like
+  // `max_tokens` or `token_type`, are left alone. The name must start the
+  // text or follow `?`, `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is
+  // left alone. The value stops at the next separator, whitespace, quote or
+  // bracket.
   new RegExp(
     `(?<=(?:^|[?#&;])${SECRET_PARAM_NAME}=)${SECRET_PARAM_VALUE}`,
     'gi'

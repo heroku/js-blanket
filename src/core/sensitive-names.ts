@@ -348,8 +348,11 @@ function areSensitiveWords(words: readonly string[]): boolean {
  */
 const QUERY_LAST_WORD = new Set(['SID', 'SIG', 'TICKET', 'VERIFIER']);
 
-/** Words before `code` that make it a one-time or authorization code. */
-const CODE_KINDS = new Set([
+/**
+ * Words before `code` that make it a one-time or authorization code. The
+ * secret parameter patterns in CREDENTIAL_PATTERNS use them too.
+ */
+export const CODE_KINDS: ReadonlySet<string> = new Set([
   'ACCESS',
   'ACTIVATION',
   'AUTH',

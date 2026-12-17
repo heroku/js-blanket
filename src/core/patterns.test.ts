@@ -506,7 +506,7 @@ describe('CREDENTIAL_PATTERNS', () => {
           'GET https://api.example.com/cb?code=abc&access_token=s3cr3t&state=x'
         )
       ).to.equal(
-        'GET https://api.example.com/cb?code=abc&access_token=[SCRUBBED]&state=x'
+        'GET https://api.example.com/cb?code=[SCRUBBED]&access_token=[SCRUBBED]&state=x'
       );
       expect(
         scrub('redirect to https://app.example.com/#id_token=abc.def')
@@ -546,6 +546,35 @@ describe('CREDENTIAL_PATTERNS', () => {
       ).to.equal(
         'user[password]=[SCRUBBED]&password_confirmation=[SCRUBBED]&aws_secret_access_key=[SCRUBBED]'
       );
+    });
+
+    it('scrubs OAuth and one-time codes and verifiers', () => {
+      expect(
+        scrub(
+          'GET /cb?code=AbC123xyz&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p&state=q'
+        )
+      ).to.equal('GET /cb?code=[SCRUBBED]&code_verifier=[SCRUBBED]&state=q');
+      expect(
+        scrub(
+          '#auth_code=a&deviceCode=b&user[otp_code]=c&OTP-CODE=d&oauth_verifier=e'
+        )
+      ).to.equal(
+        '#auth_code=[SCRUBBED]&deviceCode=[SCRUBBED]&user[otp_code]=[SCRUBBED]&OTP-CODE=[SCRUBBED]&oauth_verifier=[SCRUBBED]'
+      );
+      expect(scrub('request body: code=abc&grant_type=x')).to.equal(
+        'request body: code=[SCRUBBED]&grant_type=x'
+      );
+    });
+
+    it('leaves other codes alone', () => {
+      for (const text of [
+        '?error_code=E42&statusCode=500&code_challenge=abc&promo_code=x&superuser_code=y',
+        'status=500 code=E123 request_id=abc',
+        'exit code=1',
+        '{"body":"code=abc"}',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
     });
 
     it('leaves parameters whose name only starts with a secret word alone', () => {
