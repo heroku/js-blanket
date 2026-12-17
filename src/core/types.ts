@@ -20,7 +20,12 @@ export type FieldMatcher = string | RegExp | ((key: string) => boolean);
  * `apply` must return a string; anything else throws a TypeError.
  *
  * `replace` uses only its first argument, so it can be passed straight to
- * `String.prototype.replace` as below. With `scrubText`'s `maxLength`,
+ * `String.prototype.replace` as below. To put something other than the
+ * Scrubber's replacement in place of a secret, such as `~` for a home
+ * directory, call `replaceWith(secret, replacement)` instead: it skips
+ * already-scrubbed text and counts the same way, and tells `scrubText` how
+ * much longer the replacement made the text, which it needs to place a
+ * `maxLength` cut safely. With `scrubText`'s `maxLength`,
  * `apply` may be given only the start of the text, a little past the cut, so
  * a match longer than 16,384 characters that crosses the cut can be kept in
  * part.
@@ -39,7 +44,11 @@ export type FieldMatcher = string | RegExp | ((key: string) => boolean);
 export interface TextRule {
   /** A name for the rule, for error messages and debugging. */
   readonly name?: string;
-  apply(text: string, replace: (secret: string) => string): string;
+  apply(
+    text: string,
+    replace: (secret: string) => string,
+    replaceWith: (secret: string, replacement: string) => string
+  ): string;
 }
 
 /**
@@ -332,8 +341,11 @@ export interface ScrubTextOptions {
    * this also bounds the work for very long text. The output is at most
    * `maxLength` characters plus the marker, and is shorter when scrubbing
    * shortened the text scanned: about as many characters fewer as the
-   * replacements saved, up to half of `maxLength`. Past that, a longer window
-   * is scanned to make up the rest. A cut never splits a replacement.
+   * replacements saved, up to an eighth of `maxLength`. Past that, a longer
+   * window is scanned to make up the rest. A cut never splits a replacement.
+   * Text that already ends in a string `truncatedMarker` and is at most
+   * `maxLength` before it, such as output of an earlier `scrubText` call, is
+   * scrubbed without being cut again.
    *
    * A JWT is matched at any length, so one longer than the margin that crosses
    * the cut can be kept in part. Its signature, past the cut, is dropped. The

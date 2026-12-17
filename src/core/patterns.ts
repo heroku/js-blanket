@@ -7,7 +7,9 @@ import { CODE_KINDS, NOT_SECRET_TOKENS } from './sensitive-names.js';
  * characters and dashes at the start of one (`Bearer-eyJ…`, `jwt_eyJ…`), so
  * each run of word characters is scanned from at most a few dozen places and
  * the cost stays linear on input like `eyJ-eyJ-…`. The segments are
- * unbounded, so a JWT of any length is replaced in full.
+ * unbounded, so a JWT of any length is replaced in full when the whole text
+ * is scanned. scrubText with `maxLength` scans 16,384 characters past its
+ * cut, so a longer JWT that crosses the cut can be kept in part.
  */
 const JWT_SOURCE =
   '(?<=(?:^|[^\\w-])[\\w-]{0,64})eyJ[\\w-]+\\.eyJ[\\w-]+\\.[\\w-]*';

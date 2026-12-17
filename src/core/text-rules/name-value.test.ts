@@ -596,7 +596,11 @@ describe('createNameValueRule with CREDENTIAL_PATTERNS and URL_RULE', () => {
         isSensitiveName: (name) => {
           if (!inside) {
             inside = true;
-            rule.apply('a=1 password=2', (secret) => secret);
+            rule.apply(
+              'a=1 password=2',
+              (secret) => secret,
+              (secret) => secret
+            );
             inside = false;
           }
           return isSensitiveName(name);

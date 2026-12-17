@@ -539,9 +539,13 @@ describe('createKnownValuesRule', () => {
       minLength: 8,
       variants: ['json', 'inspect', 'url', 'newlines', 'hex', 'base64'],
     });
-    expect(rule.apply('hello world', (secret) => `<${secret}>`)).toBe(
-      'hello world'
-    );
+    expect(
+      rule.apply(
+        'hello world',
+        (secret) => `<${secret}>`,
+        (secret) => secret
+      )
+    ).toBe('hello world');
     expect(Date.now() - started).toBeLessThan(2_000);
   }, 60_000);
 

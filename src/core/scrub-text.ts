@@ -35,17 +35,39 @@ export function scrubWithin(
   const cut = (scrubbed: string, keep: number): string =>
     scrubbed.length <= keep ? scrubbed : truncate(scrubbed, keep);
 
+  // Text this already cut, scrubbed again: scrub what comes before the
+  // marker, all of which is scanned, and keep the marker, rather than cut
+  // the marker off and add another.
+  if (
+    typeof truncatedMarker === 'string' &&
+    truncatedMarker !== '' &&
+    text.length > maxLength &&
+    text.length - truncatedMarker.length <= maxLength &&
+    text.endsWith(truncatedMarker)
+  ) {
+    const result = scrub(text.slice(0, -truncatedMarker.length));
+    return {
+      text:
+        result.text.length <= maxLength
+          ? result.text + truncatedMarker
+          : truncate(result.text, maxLength),
+      scrubbed: result.count > 0,
+      count: result.count,
+    };
+  }
+
   // A credential that crosses the end of the scanned text no longer matches
   // its pattern, and would be kept partly in the clear. So more is scanned
   // than is kept, by more than the longest credential the patterns match.
   let end = Math.min(text.length, maxLength + SCRUB_MARGIN);
   let result = scrub(text.slice(0, safeEnd(text, end)));
-  // Scrubbing shortened the text so much that less than half of maxLength
-  // would be kept: scan a longer window. A smaller shortfall is kept short,
+  // Scrubbing shortened the text so much that more than an eighth of
+  // maxLength would be lost: scan a longer window. A smaller shortfall, such
+  // as a few short secrets made longer by their replacement, is kept short,
   // since scanning again costs twice the first scan.
   if (
     end < text.length &&
-    result.text.length - SCRUB_MARGIN - result.growth < maxLength / 2
+    result.text.length - SCRUB_MARGIN - result.growth < (maxLength * 7) / 8
   ) {
     end = Math.min(text.length, 2 * (maxLength + SCRUB_MARGIN));
     result = scrub(text.slice(0, safeEnd(text, end)));

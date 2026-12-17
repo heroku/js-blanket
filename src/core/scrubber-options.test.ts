@@ -402,6 +402,60 @@ describe('scrubText', () => {
     expect(scanned).toBe(1000 + SCRUB_MARGIN);
   });
 
+  it('scans a longer window when more than an eighth of maxLength would be lost', () => {
+    // Nine tokens shrink the text by 216 characters, more than 1000 / 8.
+    let scanned = 0;
+    const counted = new Scrubber({
+      patterns: [
+        {
+          name: 'counter',
+          apply: (text) => {
+            scanned += text.length;
+            return text;
+          },
+        },
+        /tok_[A-Z]{30}/g,
+      ],
+    });
+    const token = `tok_${'Q'.repeat(30)}`;
+    const text = `${token.repeat(9)}${'b'.repeat(4 * SCRUB_MARGIN)}`;
+    const { text: out } = counted.scrubText(text, { maxLength: 1000 });
+    expect(out).toBe(
+      `${'[SCRUBBED]'.repeat(9)}${'b'.repeat(1000 - 90)} [truncated]`
+    );
+    expect(scanned).toBe(3 * (1000 + SCRUB_MARGIN));
+  });
+
+  it('does not cut its own output again', () => {
+    const marker = ' [truncated]';
+    const inputs = [
+      // Cut before a replacement, so shorter than maxLength.
+      `${'a@b.co '.repeat(20)}${'z'.repeat(4 * SCRUB_MARGIN)}`,
+      // Cut before a surrogate pair.
+      `${'a'.repeat(99)}😀${'b'.repeat(100)}`,
+      // Cut after a token shortened the text.
+      `${'a'.repeat(50)} ${ghToken} ${'b'.repeat(4 * SCRUB_MARGIN)}`,
+    ];
+    const pii = new Scrubber({
+      patterns: [...CREDENTIAL_PATTERNS, ...PII_PATTERNS],
+    });
+    for (const input of inputs) {
+      const once = pii.scrubText(input, { maxLength: 100 });
+      expect(once.text.endsWith(marker)).toBe(true);
+      const twice = pii.scrubText(once.text, { maxLength: 100 });
+      expect(twice.text).toBe(once.text);
+      expect(twice.count).toBe(0);
+    }
+  });
+
+  it('scrubs text that already ends in the marker', () => {
+    const { text, count } = scrubber.scrubText(`token ${ghToken} [truncated]`, {
+      maxLength: 60,
+    });
+    expect(text).toBe('token [SCRUBBED] [truncated]');
+    expect(count).toBe(1);
+  });
+
   it('scans a long text with a few credentials once', () => {
     let scanned = 0;
     const counted = new Scrubber({
@@ -426,11 +480,10 @@ describe('scrubText', () => {
   });
 
   it('cuts before a replacement that crosses the cut', () => {
-    // The token is 30 characters longer than its replacement, so with the
-    // text scanned only in part, 30 fewer characters than maxLength are kept:
-    // these cuts land inside the replacement.
+    // The replacement takes characters 96 to 105, so these cuts land inside
+    // it.
     const text = `${'a'.repeat(95)} ${ghToken} ${'b'.repeat(4 * SCRUB_MARGIN)}`;
-    for (const maxLength of [127, 130, 135]) {
+    for (const maxLength of [97, 100, 105]) {
       const { text: out, count } = scrubber.scrubText(text, { maxLength });
       expect(out).toBe(`${'a'.repeat(95)}  [truncated]`);
       expect(count).toBe(1);
@@ -509,6 +562,40 @@ describe('scrubText', () => {
     const { text: out } = longer.scrubText(text, { maxLength: 1000 });
     expect(out).not.toContain('tok_');
     expect(out).not.toContain('Q');
+  });
+
+  it("drops more past the cut when a rule's own replacements make a cut credential longer", () => {
+    // As above, with a text rule that puts 30 `#` in place of each `a`
+    // through replaceWith: three times as much growth as `[SCRUBBED]` gives.
+    const longer = new Scrubber({
+      patterns: [
+        /tok_(?:aQ){4000}/g,
+        /z{1,1000}/g,
+        {
+          name: 'a',
+          apply: (text, _replace, replaceWith) =>
+            text.replace(/a/g, (a) => replaceWith(a, '#'.repeat(30))),
+        },
+      ],
+    });
+    const windowEnd = 2 * (1000 + SCRUB_MARGIN);
+    const text = `${'z'.repeat(windowEnd - 4000)}tok_${'aQ'.repeat(6000)}`;
+    const { text: out } = longer.scrubText(text, { maxLength: 1000 });
+    expect(out).not.toContain('tok_');
+    expect(out).not.toContain('Q');
+  });
+
+  it("counts a rule's own replacements and skips scrubbed text", () => {
+    const home: TextRule = {
+      name: 'home',
+      apply: (text, _replace, replaceWith) =>
+        text.replace(/\/home\/\w+|\[SCRUBBED\]/g, (match) =>
+          replaceWith(match, '~')
+        ),
+    };
+    expect(
+      new Scrubber({ patterns: [home] }).scrubText('/home/jane/x [SCRUBBED]')
+    ).toEqual({ text: '~/x [SCRUBBED]', scrubbed: true, count: 1 });
   });
 
   it('keeps the whole scrubbed text when all of it was scanned', () => {

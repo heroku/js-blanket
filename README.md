@@ -264,9 +264,10 @@ scrubber.scrubText(hugeLogOutput, { maxLength: 65_536 }).text;
 
 Scanning time grows with length, so `maxLength` also bounds the work. Text that
 scrubbing shortens comes out about that much shorter than `maxLength`, rather
-than be scanned again, unless less than half of `maxLength` would be left. A cut
-never splits a replacement. The count includes anything replaced in the part
-scanned past the cut.
+than be scanned again, unless more than an eighth of `maxLength` would be lost.
+A cut never splits a replacement or a character. Output that `scrubText` already
+cut, scrubbed again with the same options, isn't cut a second time. The count
+includes anything replaced in the part scanned past the cut.
 
 ### Text Rules
 
@@ -291,9 +292,12 @@ new Scrubber({ patterns: [...CREDENTIAL_PATTERNS, pin] });
 ```
 
 `replace` uses only its first argument, so it can be passed straight to
-`String.prototype.replace`. With `scrubText`'s `maxLength`, `apply` may be given
-only the start of the text, a little past the cut, so a match of your own that
-can be longer than 16,384 characters may be kept in part.
+`String.prototype.replace`. To use a replacement of your own, such as `~` for a
+home directory, call the third argument, `replaceWith(secret, replacement)`,
+instead. It's counted the same way, and `scrubText` uses the replacement's
+length to place a `maxLength` cut safely. With `scrubText`'s `maxLength`,
+`apply` may be given only the start of the text, a little past the cut, so a
+match of your own that can be longer than 16,384 characters may be kept in part.
 
 Patterns and rules run in order, each on the output of the one before. A match
 that is already scrubbed text, the replacement or `name=` pairs of it

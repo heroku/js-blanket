@@ -392,21 +392,23 @@ export class Scrubber {
     // already scrubbed text, such as a Cookie value scrubbed earlier, is kept
     // and doesn't count, so text scrubbed twice is reported as scrubbed only
     // the first time.
-    const replace = (match: string): string => {
+    const replaceWith = (match: string, replacement: string): string => {
       if (this.isScrubbedText(match)) {
         return match;
       }
       count++;
-      growth += Math.max(0, this.config.replacement.length - match.length);
-      return this.config.replacement;
+      growth += Math.max(0, replacement.length - match.length);
+      return replacement;
     };
+    const replace = (match: string): string =>
+      replaceWith(match, this.config.replacement);
     let text = value;
     for (const pattern of patterns) {
       if (isRegExp(pattern)) {
         pattern.lastIndex = 0; // F1: prevent lastIndex bypass
         text = text.replace(pattern, replace);
       } else {
-        const applied: unknown = pattern.apply(text, replace);
+        const applied: unknown = pattern.apply(text, replace, replaceWith);
         if (typeof applied !== 'string') {
           throw new TypeError(
             `TextRule ${pattern.name ?? '(unnamed)'} returned ${typeof applied}, not a string`
