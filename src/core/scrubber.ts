@@ -2,7 +2,9 @@ import { escapeRegExp } from './escape-regexp.js';
 import { ErrorConverter, type ErrorScrub } from './errors.js';
 import { HOME_PATH_PATTERNS } from './patterns.js';
 import { ownKeys, read, UNREADABLE } from './safe-read.js';
+import { SCRUB_MARGIN } from './scrub-margin.js';
 import type {
+  PatternResult,
   ScrubConfig,
   ScrubResult,
   ScrubTextOptions,
@@ -10,26 +12,22 @@ import type {
   TextRule,
 } from './types.js';
 
-/** The result of running the patterns over one string. */
-export interface PatternResult {
-  text: string;
-  count: number;
-  /**
-   * How much longer the replacements made the text, summed over those that
-   * made it longer.
-   */
-  growth: number;
-}
-
 /** What one scrub call tracks, so a Scrubber can be used re-entrantly. */
 interface ScrubState {
   /** The paths replaced, in order. */
   paths: string[];
+  /** The paths replaced whole, by `paths` or `fields`. */
+  whole: string[];
   /** How many values were replaced. */
   count: number;
   /** Objects already walked, for cycles. */
   seen: WeakSet<object>;
 }
+
+/** ScrubConfig with every option set. */
+type ResolvedConfig = {
+  [K in keyof ScrubConfig]-?: Exclude<ScrubConfig[K], undefined>;
+};
 
 /**
  * Core Scrubber - Deep object traversal with PII scrubbing
@@ -89,7 +87,7 @@ interface ScrubState {
  * ```
  */
 export class Scrubber {
-  private config: Required<ScrubConfig>;
+  private config: ResolvedConfig;
   private pathSet: Set<string>;
   /** Scrubbed text: the replacement, optionally as the value of `name=`. */
   private markers: RegExp;
@@ -178,7 +176,12 @@ export class Scrubber {
    * ```
    */
   scrub<T>(obj: T): ScrubResult<T> {
-    const state: ScrubState = { paths: [], count: 0, seen: new WeakSet() };
+    const state: ScrubState = {
+      paths: [],
+      whole: [],
+      count: 0,
+      seen: new WeakSet(),
+    };
     // Errors and fetch objects are converted before cloning, because cloning
     // drops an Error's non-enumerable message, stack and cause, and copies a
     // Headers, Request or Response to `{}`. Without recursive, the text inside
@@ -193,16 +196,19 @@ export class Scrubber {
     const scrubbed = this.scrubObject(cloned, '', state, 0);
 
     // A string scrubbed for a home path may be scrubbed again by a pattern;
-    // list its path once. Leave out a path inside a value that scrubObject
-    // replaced whole, since it's no longer in the output.
+    // list its path once. Leave out a value that scrubObject replaced whole,
+    // and any path inside one, since they're no longer in the output.
+    // Counting them too would count the one value twice.
     let allPaths = state.paths;
     let count = state.count;
     if (errorScrubs.length) {
       const kept = errorScrubs.filter(
         ({ path }) =>
-          !state.paths.some(
+          !state.whole.some(
             (replaced) =>
-              path.startsWith(`${replaced}.`) || path.startsWith(`${replaced}[`)
+              path === replaced ||
+              path.startsWith(`${replaced}.`) ||
+              path.startsWith(`${replaced}[`)
           )
       );
       allPaths = [...new Set([...kept.map(({ path }) => path), ...allPaths])];
@@ -336,6 +342,7 @@ export class Scrubber {
         // Check if this specific array index path should be scrubbed
         if (this.pathSet.has(indexStr) || this.pathSet.has(arrayPath)) {
           state.paths.push(arrayPath);
+          state.whole.push(arrayPath);
           state.count++;
           return this.config.replacement;
         }
@@ -361,6 +368,7 @@ export class Scrubber {
       ) {
         setOwn(result, key, this.config.replacement);
         state.paths.push(keyPath);
+        state.whole.push(keyPath);
         state.count++;
         continue;
       }
@@ -613,12 +621,6 @@ export class Scrubber {
     }
   }
 }
-
-/**
- * How far `scrubText` scans past a `maxLength` cut: the longest credential
- * the patterns match, Node's default maximum HTTP header size.
- */
-const SCRUB_MARGIN = 16_384;
 
 /** Where to cut text at `end` without splitting a surrogate pair. */
 function safeEnd(text: string, end: number): number {

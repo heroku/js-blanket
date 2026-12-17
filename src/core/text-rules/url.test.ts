@@ -127,7 +127,7 @@ describe('URL_RULE with CREDENTIAL_PATTERNS', () => {
     ],
     ['/apps?token=x', '/apps?token=[SCRUBBED]'],
     [
-      'https://api.example.com/v1/HRKU-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/x',
+      `https://api.example.com/v1/${['HRKU', 'A'.repeat(54)].join('-')}/x`,
       'https://api.example.com/v1/[SCRUBBED]/x',
     ],
     [

@@ -213,8 +213,14 @@ export const HOME_PATH_PATTERNS: readonly RegExp[] = Object.freeze([
   /(?<=(?:^|[\s('"`[{=,:;|>]|file:\/\/\/|\\\\\?\\)[a-z]:(?:\\{1,2}|\/)(?:Users|Documents and Settings)(?:\\{1,2}|\/))(?:[^\s/\\'"`()<>:|]+(?: [^\s/\\'"`()<>:|]+)*(?=[/\\])|[^\s/\\'"`()<>:|]+)/gim,
 ]);
 
-export { createNameValueRules } from './text-rules/name-value.js';
-export type { NameValueRuleOptions } from './text-rules/name-value.js';
+export { createNameValueRule } from './text-rules/name-value.js';
+export type {
+  NameValueForm,
+  NameValueRuleOptions,
+} from './text-rules/name-value.js';
 export { URL_RULE } from './text-rules/url.js';
-export { createValuesRule } from './text-rules/known-values.js';
-export type { ValuesRuleOptions } from './text-rules/known-values.js';
+export { createKnownValuesRule } from './text-rules/known-values.js';
+export type {
+  KnownValueVariant,
+  KnownValuesRuleOptions,
+} from './text-rules/known-values.js';

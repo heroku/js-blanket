@@ -19,12 +19,14 @@ export {
   HOME_PATH_PATTERNS,
   PII_PATTERNS,
   URL_RULE,
-  createNameValueRules,
-  createValuesRule,
+  createNameValueRule,
+  createKnownValuesRule,
 } from './core/patterns.js';
 export type {
+  KnownValueVariant,
+  KnownValuesRuleOptions,
+  NameValueForm,
   NameValueRuleOptions,
-  ValuesRuleOptions,
 } from './core/patterns.js';
 
 // Logging adapter

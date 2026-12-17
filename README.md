@@ -110,7 +110,7 @@ const result = scrubber.scrub(data);
 // Result: { message: 'Contact [SCRUBBED] or call [SCRUBBED]' }
 ```
 
-Two pattern presets are exported:
+Three pattern presets are exported:
 
 - `PII_PATTERNS`: SSNs, email addresses, US phone numbers and JWTs. A phone
   number needs separators (`555-123-4567`, `(555) 123-4567`), so ten digits in a
@@ -124,6 +124,8 @@ Two pattern presets are exported:
   `X-Amz-Signature=`; and PEM private keys. Only the secret is replaced, so the
   surrounding text still reads. A credential is replaced in full up to 16,384
   characters, Node's default maximum HTTP header size.
+- `HOME_PATH_PATTERNS`: the user name in home directory paths (`/Users/<name>/`,
+  `/home/<name>/`, `C:\Users\<name>\`); see [Error Values](#error-values).
 
 ```typescript
 import { CREDENTIAL_PATTERNS, Scrubber } from '@heroku/js-blanket';
@@ -164,8 +166,8 @@ is kept.
 `CREDENTIAL_PATTERNS` matches a standalone `Bearer`/`Basic` value only when it
 looks like a credential, so prose like "Basic size dynos" or "BEARER
 AUTHENTICATION REQUIRED" is left alone. Legacy UUID-format Heroku tokens look
-like any other ID, so redact those by exact value with `createValuesRule` (see
-[Known Values](#known-values)).
+like any other ID, so redact those by exact value with `createKnownValuesRule`
+(see [Known Values](#known-values)).
 
 For error messages and other text sent to telemetry, use
 `[...CREDENTIAL_PATTERNS, ...PII_PATTERNS, ...HOME_PATH_PATTERNS]`. Put
@@ -269,12 +271,23 @@ returns; it gives back the replacement, or the secret unchanged if it's already
 scrubbed text, and it's how the rule's replacements are counted:
 
 ```typescript
+import {
+  CREDENTIAL_PATTERNS,
+  Scrubber,
+  type TextRule,
+} from '@heroku/js-blanket';
+
 const pin: TextRule = {
   name: 'pin',
   apply: (text, replace) => text.replace(/(?<=\bPIN )\d{4,8}\b/g, replace),
 };
 new Scrubber({ patterns: [...CREDENTIAL_PATTERNS, pin] });
 ```
+
+`replace` uses only its first argument, so it can be passed straight to
+`String.prototype.replace`. With `scrubText`'s `maxLength`, `apply` may be given
+only the start of the text, a little past the cut, so a match of your own that
+can be longer than 16,384 characters may be kept in part.
 
 Patterns and rules run in order, each on the output of the one before. A match
 that is already scrubbed text, the replacement or `name=` pairs of it
@@ -301,28 +314,38 @@ new Scrubber({ fields: [...HEROKU_FIELDS, isSensitiveName] });
 
 A name is sensitive when:
 
-- any word is a secret word, such as `password`, `secret`, `token`, `key`,
+- any word is a secret word, such as `password`, `secret`, `token`,
   `credentials`, `authorization`, `jwt`, `nonce`, `otp`, `saml`, `signature` or
   `sso`, unless a qualifier such as `id`, `type`, `ttl`, `count`, `expires`,
   `file`, `store` or `helper` follows it (`key_id`, `token_type`,
-  `credential_store`). `public_key` and counts like `max_tokens` aren't
-  sensitive;
+  `credential_store`). Token counts (`max_tokens`, `input_tokens`,
+  `cache_read_input_tokens`, `tokens_used`) aren't sensitive;
+- a word is `key` after another word (`stripe_key`, `secret_key`, `ssh_key`),
+  except a key that isn't a secret: `public_key`, `cache_key`, `primary_key`,
+  `sort_key`, `partition_key`, `idempotency_key`. A bare `key` isn't sensitive;
 - a one-word name ends in one (`PGPASSWORD`, `authtoken`, `clientsecret`);
 - the last word is `auth`, `cookie`, `dsn`, `pass`, `pwd`, `salt` or `session`
-  (`DB_PASS`, `SENTRY_DSN`, `Set-Cookie`). A bare `PWD`, the shell's working
-  directory, isn't sensitive;
+  (`DB_PASS`, `SENTRY_DSN`, `Set-Cookie`), or one of those is followed by a word
+  for what holds its value: `value`, `header`, `jar`, `data`, `raw` or `string`
+  (`cookie_value`, `setCookieHeader`, `session_data`). A bare `PWD`, the shell's
+  working directory, isn't sensitive;
 - it has a pair such as `connection string`, `config vars`, `session id`,
-  `second factor` or `auth code`;
-- it ends in `url` or `uri` and an earlier word contains a service whose URLs
-  carry credentials (AMQP, attach, ClickHouse, database, Elasticsearch, Logplex,
-  Memcache, Mongo, MySQL, OpenSearch, Postgres, Rabbit, Redis, resource, SSO):
-  `DATABASE_URL`, `REDIS_TLS_URL`, `REDISCLOUD_URL`,
-  `HEROKU_POSTGRESQL_BLUE_URL`, `MONGODB_URI`, `logplex_url`. A bare `url`,
-  `callback_url` and `KAFKA_URL` aren't.
+  `second factor`, `auth code` or `payment method`, or a plural one such as
+  `payment methods` or `connection strings`;
+- it ends in `url`, `uri`, `urls` or `uris`, and an earlier word, or two words
+  run together, contains a service whose URLs carry credentials (AMQP,
+  ClickHouse, database, Elasticsearch, Memcache, Mongo, MySQL, OpenSearch,
+  Postgres, Rabbit, Redis): `DATABASE_URL`, `REDIS_TLS_URL`, `REDISCLOUD_URL`,
+  `HEROKU_POSTGRESQL_BLUE_URL`, `MONGODB_URI`, `openSearchUrl`;
+- the word right before `url` is `logplex`, `resource`, `attach` or `sso`,
+  Heroku URLs that carry a secret: `logplex_url`, `resource_url`. A bare `url`,
+  `callback_url`, `resource_docs_url` and `KAFKA_URL` aren't sensitive.
 
-It covers every name `HEROKU_FIELDS` scrubs except where the preset matches part
-of a longer word (`tokenizer`) or something about a secret (`token_type`,
-`password_length`).
+It matches by word where `HEROKU_FIELDS` matches by substring, so the two
+differ. `HEROKU_FIELDS` scrubs `tokenizer`, `secretary`, `token_type`,
+`password_length` and `max_tokens`, and this doesn't; this covers `stripe_key`,
+`SENTRY_DSN`, `DB_PASS` and `salt`, which `HEROKU_FIELDS` doesn't. Use both to
+get the two together.
 
 ### URLs
 
@@ -331,12 +354,13 @@ each query, fragment or form parameter whose name `isSensitiveName` says is
 sensitive, or that is a credential in a query string, and the username of a URL
 with no password. The query-string names are `code` on its own or after `auth`,
 `device`, `otp` and the like (an OAuth code), `code_verifier`, `sid`,
-`JSESSIONID`, `ticket` and `sig`; `statusCode`, `code_challenge` and `state` are
-kept. The rest of the URL is kept as written; it isn't parsed or re-encoded, so
-`[SCRUBBED]` doesn't become `%5BSCRUBBED%5D`. Names are percent-decoded before
-they're checked, so `user%5Bpassword%5D=` counts as `user[password]=`. Use it
-before `CREDENTIAL_PATTERNS`, which replaces a password in a URL and tokens
-anywhere in it:
+`JSESSIONID`, `ticket`, `sig` and a bare `key` (as in `?key=`); `statusCode`,
+`code_challenge` and `state` are kept. The rest of the URL is kept as written;
+it isn't parsed or re-encoded, so `[SCRUBBED]` doesn't become `%5BSCRUBBED%5D`.
+Names are percent-decoded before they're checked, so `user%5Bpassword%5D=`
+counts as `user[password]=`. Put it first, before `createNameValueRule()` and
+`CREDENTIAL_PATTERNS` (which replaces a password in a URL and tokens anywhere in
+it), so each URL is read whole:
 
 ```typescript
 import { CREDENTIAL_PATTERNS, Scrubber, URL_RULE } from '@heroku/js-blanket';
@@ -352,21 +376,24 @@ urls.scrubText('/callback?code=abc123&state=xyz').text;
 
 ### Name/Value Pairs
 
-`createNameValueRules()` builds text rules for values labelled with a name that
-`isSensitiveName` says is sensitive, in command output, logs and config dumps:
+`createNameValueRule()` builds a text rule for values labelled with a name that
+`isSensitiveName` says is sensitive, in command output, logs and config dumps.
+It reads four forms, and `forms` picks which:
 
-- `NAME=value` and `NAME: value` lines, such as `env`, `.env` files and
-  `heroku config` output, also after `export`;
-- `name: value` lines in any case, also after a log prefix ending in `]:`
-  (`app[web.1]: password: …`);
-- quoted values after a name and `:` anywhere: JSON, JSON inside a JSON string,
-  and `util.inspect` output;
-- `name=value` pairs anywhere: logfmt, `--token=…` flags and query strings.
+- `'env-line'`: `NAME=value` and `NAME: value` lines, such as `env`, `.env`
+  files and `heroku config` output, also after `export`;
+- `'colon-line'`: `name: value` lines in any case, also after a log prefix
+  ending in `]:` (`app[web.1]: password: …`);
+- `'quoted'`: quoted values after a name and `:` anywhere: JSON, JSON inside a
+  JSON string, and `util.inspect` output;
+- `'inline'`: `name=value` pairs anywhere: logfmt, `--token=…` flags and query
+  strings.
 
 A quoted value is replaced inside its quotes. An unquoted value on a line of its
-own runs to the end of the line, so a value with spaces is replaced whole;
-inside a line it runs to whitespace, or to `&` after `?` or `&`. An
-`Authorization` value keeps its scheme word. Use the rules before
+own runs to the end of the line, so a value with spaces is replaced whole.
+Inside a line it runs to whitespace, and a pair at the start of the text or
+after `?`, `&`, `;` or `#` also stops at `&`, `;` or `#`, so the next pair is
+kept. An `Authorization` value keeps its scheme word. Use the rule before
 `CREDENTIAL_PATTERNS`, which replaces a PEM private key across lines; a value
 from a key's BEGIN line on is left to it.
 
@@ -375,11 +402,11 @@ import {
   CREDENTIAL_PATTERNS,
   Scrubber,
   URL_RULE,
-  createNameValueRules,
+  createNameValueRule,
 } from '@heroku/js-blanket';
 
 const output = new Scrubber({
-  patterns: [...createNameValueRules(), ...CREDENTIAL_PATTERNS, URL_RULE],
+  patterns: [URL_RULE, createNameValueRule(), ...CREDENTIAL_PATTERNS],
 });
 
 output.scrubText(
@@ -388,36 +415,43 @@ output.scrubText(
 // 'DATABASE_URL: [SCRUBBED]\nWEB_CONCURRENCY: 2\nat=info password=[SCRUBBED] status=200'
 ```
 
-To change which names count, pass your own test:
+To change which names count, pass your own test. To read only some forms, such
+as error messages where a line like `Token: expired, run heroku login` is prose,
+pass `forms`:
 
 ```typescript
-import { createNameValueRules, isSensitiveName } from '@heroku/js-blanket';
+import { createNameValueRule, isSensitiveName } from '@heroku/js-blanket';
 
-const rules = createNameValueRules({
+const rule = createNameValueRule({
   isSensitiveName: (name) => isSensitiveName(name) || /_UR[LI]$/i.test(name),
 });
+const inErrors = createNameValueRule({ forms: ['quoted', 'inline'] });
 ```
 
 ### Known Values
 
-`createValuesRule` builds a text rule that replaces values you already know,
-such as the user's API token or an app's config var values, however they're
-labelled. It also matches each value escaped as in a JSON string or
-`util.inspect` output, percent-encoded, and with its newlines written the other
-way; add `'hex'` and `'base64'` to `variants` to match those encodings too. The
-values are matched in one pass, longest first. Put the rule before the other
-patterns, which could replace part of a value and keep the rest from matching.
+`createKnownValuesRule` builds a text rule that replaces values you already
+know, such as the user's API token or an app's config var values, however
+they're labelled. It also matches each value escaped as in a JSON string or
+`util.inspect` output, with its newlines written the other way, and
+percent-encoded as `encodeURIComponent`, `encodeURI`, `URLSearchParams` and
+other common encoders write it (a space as `%20` or `+`, hex digits in either
+case). Add `'hex'` to `variants` to match the value hex-encoded too. The values
+are matched in one pass, longest first. Put the rule before the other patterns,
+which could replace part of a value and keep the rest from matching.
 
 ```typescript
 import {
   CREDENTIAL_PATTERNS,
   Scrubber,
-  createValuesRule,
+  createKnownValuesRule,
 } from '@heroku/js-blanket';
 
 const scrubber = new Scrubber({
   patterns: [
-    createValuesRule([token, ...Object.values(configVars)], { minLength: 8 }),
+    createKnownValuesRule([token, ...Object.values(configVars)], {
+      minLength: 8,
+    }),
     ...CREDENTIAL_PATTERNS,
   ],
 });
@@ -427,7 +461,9 @@ const scrubber = new Scrubber({
 replaced all over the text. A shorter value is skipped; with `onShort: 'drop'`,
 text that contains one is replaced whole instead, and with `onShort: 'throw'`
 building the rule throws. `caseInsensitive: true` matches in any case. A rule
-takes up to 1,000 values.
+takes up to 1,000 values, and building it throws a `RangeError` if any value, in
+any of its forms, is longer than 16,384 characters, the most `scrubText` scans
+past a `maxLength` cut.
 
 ### Other Options
 
@@ -487,18 +523,22 @@ scrubbed, while `credential_store`, `sessionCount`, `isAuthenticated`,
 word in the key, so `author`, `rootPath` and `processor` are left alone. Keys
 ending in `access_key`, `signing_key`, `encryption_key` or `master_key` match
 the same way. `key` on its own isn't listed, since it would also cover
-`cache_key`, `primary_key` and `public_key`. So do keys ending in `jwt`
-(`mcpJwt`, `git_jwt`, but not `jwt_expires_at`), and connection strings
-(`connectionString`). URL keys use the same services as `isSensitiveName`. A
-snake_case key matches when it contains a service and then `_url` or `-url`, in
-any case: `REDIS_URL`, `REDISCLOUD_URL`, `HEROKU_POSTGRESQL_BLUE_URL`,
-`logplex_url`, `attach_url`. A camelCase or kebab-case key matches when it ends
-in `Url` and names the service as a word anywhere before it: `redisUrl`,
-`herokuPostgresqlBlueUrl`, `redis-tls-url`, `databaseReadUrl`. Keys that only
-start with such a word (`redisplayUrl`) or don't end in `Url` (`redisUrlCount`)
-are left visible. Logplex, resource and attach URL keys also match with no
-separator, in any case and anywhere in the key: `logplexurl`, `ResourceURL`,
-`attachUrlToken`.
+`cache_key`, `primary_key` and `public_key`; private keys, SSH keys, pre-shared
+keys and passphrases are (`private_key`, `privateKey`, `sshKey`, `passphrase`).
+Keys ending in `jwt` (`mcpJwt`, `git_jwt`, but not `jwt_expires_at`) and
+connection strings (`connectionString`) match by last word too. URL keys use the
+same services as `isSensitiveName`. A snake_case key matches when a service
+appears anywhere in it, even inside a longer word, before `_url`, `-url`, `_uri`
+or `-uri`, in any case: `REDIS_URL`, `REDISCLOUD_URL`,
+`HEROKU_POSTGRESQL_BLUE_URL`, `MONGODB_URI`, and also `redisplay_url`. A
+camelCase or kebab-case key matches when it ends in `Url` or `Uri` and names the
+service as a whole word anywhere before it: `redisUrl`,
+`herokuPostgresqlBlueUrl`, `redis-tls-url`, `databaseReadUrl`. There, keys that
+only start with such a word (`redisplayUrl`) or don't end in `Url`
+(`redisUrlCount`) are left visible. Logplex, resource and attach URL keys match
+when the word comes right before `url`, with or without a separator, in any case
+and anywhere in the key: `logplex_url`, `ResourceURL`, `attachUrlToken`, but not
+`resource_docs_url`.
 
 ## Scrubbing Safely
 
@@ -510,9 +550,11 @@ rest out of logs and error reports:
   `scrubText` with `maxLength`, which does both safely. A JWT can be longer than
   the 16,384 characters it scans past the cut, and is only replaced in full when
   the whole token is scrubbed.
-- **Scrub objects, not their JSON.** `fields` match object keys. Once an object
-  is serialized into a string, only `patterns` apply, and they don't know that
-  the value after `"DATABASE_PASSWORD":` is a secret.
+- **Scrub objects, not their JSON.** `fields` match object keys at any depth.
+  Once an object is serialized into a string, only `patterns` apply.
+  `createNameValueRule()` finds `"DATABASE_PASSWORD":"…"` in JSON, but not a
+  value whose key `HEROKU_FIELDS` would match and `isSensitiveName` wouldn't, or
+  one under a key that isn't next to it, such as an array of secrets.
 - **Keep an Error's text with `errors: true`.** By default, scrubbing an Error
   keeps only its own enumerable properties, often none, because its `message`,
   `stack` and `cause` aren't enumerable. With `errors: true` they're kept and
@@ -525,6 +567,35 @@ rest out of logs and error reports:
 - **Redact known values exactly.** When you hold the secret itself, such as a
   legacy UUID-format token or a password, replace that exact value as well,
   before the patterns run.
+
+For logs, a scrubber like this covers objects, Errors and free text:
+
+```typescript
+import {
+  CREDENTIAL_PATTERNS,
+  HEROKU_FIELDS,
+  PII_PATTERNS,
+  Scrubber,
+  URL_RULE,
+  createNameValueRule,
+  isSensitiveName,
+} from '@heroku/js-blanket';
+
+const logScrubber = new Scrubber({
+  fields: [...HEROKU_FIELDS, isSensitiveName],
+  patterns: [
+    URL_RULE,
+    createNameValueRule(),
+    ...CREDENTIAL_PATTERNS,
+    ...PII_PATTERNS,
+  ],
+  errors: true,
+  plainObjects: true,
+});
+
+logScrubber.scrub({ msg: 'login', apiKey: key, err }).data; // objects and Errors
+logScrubber.scrubText(line, { maxLength: 65_536 }).text; // a line of output
+```
 
 ## Code Quality and Testing
 

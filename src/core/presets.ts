@@ -36,21 +36,21 @@ function lastWord(
 }
 
 /**
- * A snake_case key with one of URL_SERVICES, then `_url` or `-url`, in any
- * case: REDIS_URL, redis_tls_url, HEROKU_POSTGRESQL_BLUE_URL, REDISCLOUD_URL,
- * logplex_url, attach-url. camelCase keys are left to CAMEL_CONNECTION_URL,
- * so redisUrlCount isn't matched.
+ * A snake_case key with one of URL_SERVICES, then `_url`, `-url`, `_uri` or
+ * `-uri`, in any case: REDIS_URL, redis_tls_url, HEROKU_POSTGRESQL_BLUE_URL,
+ * REDISCLOUD_URL, MONGODB_URI. camelCase keys are left to
+ * CAMEL_CONNECTION_URL, so redisUrlCount isn't matched.
  */
 const SNAKE_CONNECTION_URL = new RegExp(
-  `(?:${URL_SERVICES.join('|')})[\\w-]*[-_]url`,
+  `(?:${URL_SERVICES.join('|')})[\\w-]*[-_]ur[il]`,
   'i'
 );
 
 /**
- * A camelCase or kebab-case key that ends in Url and has one of URL_SERVICES
- * as a whole word anywhere before it: redisUrl, primaryRedisUrl,
- * herokuPostgresqlBlueUrl, redis-tls-url, databaseReadUrl. A longer word that
- * starts with one, such as redisplayUrl, doesn't count.
+ * A camelCase or kebab-case key that ends in Url or Uri and has one of
+ * URL_SERVICES as a whole word anywhere before it: redisUrl, primaryRedisUrl,
+ * herokuPostgresqlBlueUrl, redis-tls-url, databaseReadUrl, mongodbUri. A
+ * longer word that starts with one, such as redisplayUrl, doesn't count.
  */
 const CAMEL_CONNECTION_URL = new RegExp(
   '(?:' +
@@ -58,7 +58,7 @@ const CAMEL_CONNECTION_URL = new RegExp(
       (service) =>
         `(?<![A-Za-z])${service}|${service.charAt(0).toUpperCase()}${service.slice(1)}|(?<![A-Z])${service.toUpperCase()}`
     ).join('|') +
-    ')(?![a-z])[A-Za-z0-9-]{0,64}(?:Url|URL|-url)$'
+    ')(?![a-z])[A-Za-z0-9-]{0,64}(?:Ur[il]|UR[IL]|-ur[il])$'
 );
 
 /**
@@ -92,8 +92,10 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   /api[-_]?key/i, // Matches api_key, api-key, apikey (case insensitive)
 
   // Passwords & Secrets
-  'pre_shared_key',
-  'private_key', // TLS/SSH/GPG private keys (not matched by the api_key pattern)
+  /pre[-_]?shared[-_]?key/i, // pre_shared_key, preSharedKey
+  /private[-_]?key/i, // TLS/SSH/GPG private keys: private_key, privateKey
+  /ssh[-_]?key/i, // ssh_key, sshKey
+  'passphrase', // a key's passphrase
 
   // Headers (case-insensitive)
   /authorization/i,
@@ -102,22 +104,22 @@ export const HEROKU_FIELDS: readonly (string | RegExp)[] = Object.freeze([
   'heroku-webhook-hmac-sha256', // Heroku webhook signature header
 
   // Payment
-  'payment_method',
+  /payment[-_]?method/i, // payment_method, paymentMethod
 
   // Infrastructure — credential-bearing URLs. Keys are matched case- AND
   // separator-insensitively, so camelCase / kebab / snake all scrub. This
   // matters because the Platform API returns the snake_case spellings
   // (logplex_url, attach_url), which a camelCase literal would miss.
-  // Addon and platform URLs whose value embeds credentials, from the services
+  // Addon URLs whose value embeds credentials, from the services
   // isSensitiveName uses (URL_SERVICES): REDIS_URL, HEROKU_POSTGRESQL_<COLOR>_URL,
-  // DATABASE_URL, logplex_url (a tokenized log session), resource_url,
-  // attach_url (a `heroku run` rendezvous URL with its secret). kafka_*_url is
-  // left out: those are often plain broker lists.
+  // DATABASE_URL. kafka_*_url is left out: those are often plain broker lists.
   SNAKE_CONNECTION_URL,
   CAMEL_CONNECTION_URL,
-  // These three are also matched with no separator, in any case: logplexurl,
-  // ResourceURL, attachurl.
-  /(?:logplex|resource|attach)url/i,
+  // Platform API URLs that carry a secret, named by the word right before
+  // url: logplex_url (a tokenized log session), resource_url (an add-on's
+  // connection URL), attach_url (a `heroku run` rendezvous URL), in any case
+  // and with or without a separator. resource_docs_url isn't matched.
+  /(?:logplex|resource|attach)[-_]?url/i,
   'connection_string', // Config var whose value embeds credentials
   lastWord(['connection string']), // connectionString, connection-string
 

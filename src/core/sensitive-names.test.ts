@@ -30,8 +30,10 @@ describe('isSensitiveName', () => {
     'apiKey',
     'APIKEY',
     'x-api-key',
-    'key',
-    'keys',
+    'stripe_key',
+    'secret_key',
+    'access_key',
+    'ssh_key',
     'private_key',
     'privateKey',
     'pre_shared_key',
@@ -86,6 +88,13 @@ describe('isSensitiveName', () => {
     'www-sso-session',
     'sessionId',
     'SESSIONID',
+    // Last word, then what holds its value
+    'cookie_value',
+    'cookieHeader',
+    'setCookieHeader',
+    'cookie_jar',
+    'session_data',
+    'oauth_header',
     // Pairs
     'session_id',
     'connection_string',
@@ -100,6 +109,10 @@ describe('isSensitiveName', () => {
     'authorization_header',
     'auth_header',
     'payment_method',
+    'payment_methods',
+    'connection_strings',
+    'factor_codes',
+    'auth_codes',
     // Connection URLs
     'DATABASE_URL',
     'database_url',
@@ -114,7 +127,15 @@ describe('isSensitiveName', () => {
     'CLOUDAMQP_URL',
     'CLEARDB_MYSQL_URL',
     'MEMCACHEDCLOUD_URL',
+    'REDIS_URLS',
+    'database_uris',
+    'openSearchUrl',
+    'open_search_url',
+    'elasticSearchUrl',
+    'postgreSqlUrl',
+    'database_docs_url',
     'logplex_url',
+    'logplexUrl',
     'resource_url',
     'attach_url',
     'sso_url',
@@ -144,13 +165,32 @@ describe('isSensitiveName', () => {
     'isSSOEnabled',
     'SSO_DISABLED',
     'session_id_count',
+    'cookie_value_count',
+    'payment_methods_count',
     // Counts and public values
     'max_tokens',
     'MAX_TOKENS',
     'totalTokens',
     'num_tokens',
+    'input_tokens',
+    'output_tokens',
+    'prompt_tokens',
+    'completion_tokens',
+    'cache_read_input_tokens',
+    'cached_tokens',
+    'reasoning_tokens',
+    'tokens_used',
+    'tokens_remaining',
     'public_key',
     'publicKey',
+    // Keys that aren't secrets
+    'key',
+    'keys',
+    'cache_key',
+    'primary_key',
+    'sort_key',
+    'partition_key',
+    'idempotency_key',
     // Words that contain a secret word
     'author',
     'authority',
@@ -173,6 +213,10 @@ describe('isSensitiveName', () => {
     'redirect_uri',
     'WEB_URL',
     'KAFKA_URL',
+    'resource_docs_url',
+    'attach_docs_url',
+    'lesson_url',
+    'crossover_url',
     'statusCode',
     'code',
     'postcode',
@@ -214,101 +258,147 @@ describe('isSensitiveName', () => {
     });
   });
 
-  describe('covers HEROKU_FIELDS', () => {
+  describe('against HEROKU_FIELDS', () => {
     const herokuScrubber = new Scrubber({ fields: HEROKU_FIELDS });
     const matchesPreset = (name: string): boolean =>
       herokuScrubber.scrub({ [name]: 'v' }).scrubbed;
 
-    // Names HEROKU_FIELDS scrubs.
-    const presetNames = [
+    const cores = [
       'token',
-      'access_token',
-      'oauth_token',
-      'secret_token',
+      'tokens',
       'secret',
-      'client_secret',
-      'old_secret',
       'password',
-      'database_password',
-      'confirm_password',
       'passwd',
-      'api_key',
-      'api-key',
-      'apikey',
-      'pre_shared_key',
-      'private_key',
+      'passphrase',
+      'api key',
+      'private key',
+      'ssh key',
+      'pre shared key',
       'authorization',
       'cookie',
-      'set-cookie',
-      'heroku-two-factor-code',
-      'heroku-webhook-hmac-sha256',
-      'payment_method',
-      'logplex_url',
-      'logplexUrl',
-      'resource_url',
-      'attach_url',
-      'REDIS_URL',
-      'REDIS_TLS_URL',
-      'HEROKU_POSTGRESQL_BLUE_URL',
-      'MONGODB_URL',
-      'database_url',
-      'connection_string',
-      'redisUrl',
-      'primaryRedisUrl',
-      'herokuPostgresqlBlueUrl',
-      'redis-tls-url',
-      'databaseReadUrl',
-      'connectionString',
-      'connection-string',
-      'aws_credentials',
-      'gitCredentials',
+      'cookies',
       'session',
-      'session_id',
-      'heroku_user_session',
-      'heroku_session_nonce',
-      'postgres_session_nonce',
-      'X-Amz-Signature',
-      'X-Hub-Signature-256',
-      'SAMLResponse',
-      'client_assertion',
-      'SAMLAssertion',
-      'basic_auth',
-      'OAuth',
+      'session id',
+      'nonce',
+      'signature',
+      'saml',
+      'assertion',
+      'auth',
+      'oauth',
+      'auth code',
+      'auth header',
       'otp',
-      'userOtp',
-      'totp_code',
-      'x-addon-sso',
-      'sso_url',
-      'second_factor',
-      'secondFactor',
-      'aws_access_key',
-      'signingKey',
-      'config_vars',
-      'configVars',
+      'totp',
+      'hotp',
+      'sso',
+      'second factor',
+      'access key',
+      'signing key',
+      'encryption key',
+      'master key',
+      'config vars',
+      'connection string',
+      'credential',
+      'credentials',
       'jwt',
-      'mcpJwt',
-      'git_jwt',
+      'payment method',
+      'key',
+      'keys',
+      'redis url',
+      'database url',
+      'postgresql url',
+      'mongodb url',
+      'mongodb uri',
+      'mysql url',
+      'open search url',
+      'logplex url',
+      'resource url',
+      'attach url',
+      'sso url',
+      'resource docs url',
+      'lesson url',
+      'sso metadata url',
+      'dsn',
+      'salt',
+      'pass',
+      'hmac',
+      'bearer',
+    ];
+    const prefixes = ['', 'heroku', 'old', 'max', 'public', 'cache'];
+    const spellings = (words: string[]): string[] => [
+      words.join('_'),
+      words.join('-'),
+      words
+        .map((word, index) =>
+          index === 0 ? word : word.charAt(0).toUpperCase() + word.slice(1)
+        )
+        .join(''),
+      words.join('_').toUpperCase(),
     ];
 
-    // Names HEROKU_FIELDS scrubs by substring that isSensitiveName spares on
-    // purpose: a count, something about a secret, or a longer word.
-    const deliberateSpares = [
-      'max_tokens',
-      'token_type',
+    // Where the two differ on purpose, by the core and prefix of the name.
+    // HEROKU_FIELDS matches by substring, so it also scrubs max_tokens.
+    // isSensitiveName also covers a qualified key (stripe_key), words that
+    // HEROKU_FIELDS would match inside longer words (pass, salt), and sso
+    // anywhere in a name.
+    const presetOnly = (core: string, prefix: string): boolean =>
+      core === 'tokens' && prefix === 'max';
+    const nameOnly = (core: string, prefix: string): boolean =>
+      ((core === 'key' || core === 'keys') &&
+        ['heroku', 'old', 'max'].includes(prefix)) ||
+      ['dsn', 'salt', 'pass', 'hmac', 'bearer', 'sso metadata url'].includes(
+        core
+      );
+
+    const cases = cores.flatMap((core) =>
+      prefixes.flatMap((prefix) =>
+        spellings([prefix, ...core.split(' ')].filter(Boolean)).map(
+          (name) => [name, core, prefix] as const
+        )
+      )
+    );
+
+    it('agree on every generated name but the deliberate differences', () => {
+      const unexpected = cases.flatMap(([name, core, prefix]) => {
+        const preset = matchesPreset(name);
+        const byName = isSensitiveName(name);
+        const expected = presetOnly(core, prefix)
+          ? [true, false]
+          : nameOnly(core, prefix)
+            ? [false, true]
+            : [preset, preset];
+        return preset === expected[0] && byName === expected[1]
+          ? []
+          : [`${name}: HEROKU_FIELDS ${preset}, isSensitiveName ${byName}`];
+      });
+      expect(unexpected).toEqual([]);
+    });
+
+    it.each([
       'tokenizer',
       'secretary',
+      'input_tokens',
+      'token_type',
       'password_length',
       'cookie_secure',
       'api_key_id',
-    ];
+      'redis_url_count',
+    ])(
+      'HEROKU_FIELDS scrubs %j by substring, isSensitiveName does not',
+      (name) => {
+        expect(matchesPreset(name)).toBe(true);
+        expect(isSensitiveName(name)).toBe(false);
+      }
+    );
 
-    it.each(presetNames)('%j', (name) => {
-      expect(matchesPreset(name)).toBe(true);
-      expect(isSensitiveName(name)).toBe(true);
-    });
-
-    it.each(deliberateSpares)('spares %j on purpose', (name) => {
-      expect(matchesPreset(name)).toBe(true);
+    it.each([
+      'resource_docs_url',
+      'attach_docs_url',
+      'lesson_url',
+      'crossover_url',
+      'cache_key',
+    ])('neither scrubs %j', (name) => {
+      expect(matchesPreset(name)).toBe(false);
       expect(isSensitiveName(name)).toBe(false);
     });
   });
@@ -316,6 +406,7 @@ describe('isSensitiveName', () => {
 
 describe('isSensitiveQueryName', () => {
   it.each([
+    'key',
     'code',
     'auth_code',
     'authorization_code',

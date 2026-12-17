@@ -8,7 +8,7 @@ type ValueMode =
   | 'line'
   /** Quoted, or up to whitespace or a quote. */
   | 'bare'
-  /** Quoted, or up to whitespace, a quote or `&`. */
+  /** Quoted, or up to whitespace, a quote, `&`, `;` or `#`. */
   | 'query'
   /** Quoted only. */
   | 'quoted';
@@ -35,7 +35,7 @@ const READERS = {
   escaped: /\\"((?:\\(?!")[^\r\n]|[^\\\r\n])*)(?:\\")?/y,
   line: /([^\r\n]+)/y,
   bare: /([^\s"']+)/y,
-  query: /([^\s"'&]+)/y,
+  query: /([^\s"'&;#]+)/y,
 } as const;
 
 function readValue(
@@ -152,97 +152,133 @@ function replacePairs(
   return copied === 0 ? text : out + text.slice(copied);
 }
 
-/** Options for `createNameValueRules`. */
+/** One of the forms of name/value pair createNameValueRule finds. */
+export type NameValueForm = 'env-line' | 'colon-line' | 'quoted' | 'inline';
+
+/** Options for `createNameValueRule`. */
 export interface NameValueRuleOptions {
   /** Whether a name is sensitive. Defaults to `isSensitiveName`. */
-  isSensitiveName?: (name: string) => boolean;
+  isSensitiveName?: ((name: string) => boolean) | undefined;
+  /**
+   * Which forms of pair to find (default: all of them). They're always
+   * looked for in the order listed below, whatever order they're given in:
+   *
+   * - `env-line`: `NAME=value` and `NAME: value` lines with an upper-case
+   *   name, as printed by `env`, `heroku config` and `.env` files, with an
+   *   optional `export`;
+   * - `colon-line`: `name: value` lines in any case, also after a log prefix
+   *   ending in `]:`;
+   * - `quoted`: a quoted value after a name and `:` anywhere: JSON, JSON
+   *   inside a JSON string, and util.inspect output;
+   * - `inline`: `name=value` pairs anywhere: logfmt, `--token=…` flags,
+   *   query strings and form bodies.
+   */
+  forms?: readonly NameValueForm[] | undefined;
 }
 
+/** The forms, in the order they're applied. */
+const FORMS: readonly {
+  form: NameValueForm;
+  source: RegExp;
+  mode: (text: string, index: number) => ValueMode;
+}[] = [
+  // The name must be upper case, as env vars are, so a log line such as
+  // `max_tokens=5` is left to the forms below.
+  {
+    form: 'env-line',
+    source:
+      /^[ \t]{0,32}(?:export[ \t]{1,8})?(?<name>[A-Z][A-Z0-9_]{0,127})[ \t]{0,64}[=:][ \t]{0,64}(?=[^\r\n])/gm,
+    mode: () => 'line',
+  },
+  // At the start of a line or after a log prefix that ends in `]:`: YAML,
+  // prose and prefixed log lines (`app[web.1]: DB_PASSWORD: …`).
+  {
+    form: 'colon-line',
+    source:
+      /^[ \t]{0,32}(?:[^\r\n]{0,256}?\]:[ \t]{1,8})?(?<name>[A-Za-z][\w.-]{0,63})[ \t]{0,8}:[ \t]{0,64}(?=[^\r\n])/gm,
+    mode: () => 'line',
+  },
+  // JSON (`"password":"…"`), JSON inside a JSON string
+  // (`\"password\":\"…\"`), and util.inspect output (`{ password: '…' }`,
+  // `{ 'api-key': '…' }`).
+  {
+    form: 'quoted',
+    source:
+      /(?<![\w$\\])(?:(\\?)(["']))?(?<name>[A-Za-z_$][\w.$-]{0,63})\1\2[ \t]{0,8}:[ \t]{0,8}/g,
+    mode: () => 'quoted',
+  },
+  // Logfmt, prefixed log lines (`app[web.1]: SECRET_KEY=…`), CLI flags
+  // (`--token=…`), query strings and form bodies. A pair that follows `?`,
+  // `&`, `;` or `#`, or starts the text and isn't a flag, is one of a list of
+  // parameters, as URL_RULE reads them, so its value also stops at `&`, `;`
+  // and `#`.
+  {
+    form: 'inline',
+    source:
+      /(?<![\w.-])-{0,2}(?<name>[A-Za-z][\w.-]{0,63})[ \t]{0,8}=[ \t]{0,8}/g,
+    mode: (text, index) => {
+      if (index === 0) {
+        return text.startsWith('-') ? 'bare' : 'query';
+      }
+      return '?&;#'.includes(text.charAt(index - 1)) ? 'query' : 'bare';
+    },
+  },
+];
+
 /**
- * Text rules, for `patterns`, that replace a value when its name is
- * sensitive (by default, by `isSensitiveName`):
- *
- * - `NAME=value` and `NAME: value` lines, as printed by `env`,
- *   `heroku config` and `.env` files, with an optional `export`;
- * - `name: value` lines in any case, also after a log prefix ending in `]:`;
- * - quoted values after a name and `:` anywhere: JSON, JSON inside a JSON
- *   string, and util.inspect output;
- * - `name=value` pairs anywhere: logfmt, `--token=…` flags and query strings.
+ * Build a text rule, for `patterns`, that replaces a value when its name is
+ * sensitive (by default, by `isSensitiveName`), in each of the forms of pair
+ * that `forms` lists.
  *
  * A quoted value is replaced inside its quotes; an unquoted one on a line of
  * its own runs to the end of the line, so a value with spaces is replaced
  * whole. A value from a PEM private key's BEGIN line on is left to
  * CREDENTIAL_PATTERNS, which replaces the key across lines, so use the two
- * together, these first. The cost stays linear on long input.
+ * together, this first. The cost stays linear on long input.
+ *
+ * Throws a RangeError for an unknown form.
  *
  * @example
  * ```typescript
  * const scrubber = new Scrubber({
- *   patterns: [...createNameValueRules(), ...CREDENTIAL_PATTERNS],
+ *   patterns: [createNameValueRule(), ...CREDENTIAL_PATTERNS],
  * });
  * scrubber.scrubText('DATABASE_URL: postgres://u:p@h/db\nWEB_CONCURRENCY: 2').text;
  * // 'DATABASE_URL: [SCRUBBED]\nWEB_CONCURRENCY: 2'
  *
  * // With your own test for which names are sensitive:
- * createNameValueRules({
+ * createNameValueRule({
  *   isSensitiveName: (name) => isSensitiveName(name) || /_URL$/.test(name),
  * });
  * ```
  */
-export function createNameValueRules(
+export function createNameValueRule(
   options: NameValueRuleOptions = {}
-): readonly TextRule[] {
+): TextRule {
   const isSensitive = options.isSensitiveName ?? isSensitiveName;
-
+  const chosen = options.forms ?? FORMS.map(({ form }) => form);
+  for (const form of chosen) {
+    if (!FORMS.some((known) => known.form === form)) {
+      throw new RangeError(`Unknown name/value form: ${String(form)}`);
+    }
+  }
   // Each rule has its own RegExps, so rules built separately don't share
   // lastIndex.
-  const rule = (
-    name: string,
-    source: RegExp,
-    mode: (text: string, index: number) => ValueMode
-  ): TextRule => {
-    const pattern = new RegExp(source.source, source.flags);
-    return Object.freeze({
-      name,
-      apply: (text: string, replace: (secret: string) => string): string =>
-        replacePairs(text, pattern, mode, isSensitive, replace),
-    });
-  };
+  const passes = FORMS.filter(({ form }) => chosen.includes(form)).map(
+    ({ source, mode }) => ({
+      pattern: new RegExp(source.source, source.flags),
+      mode,
+    })
+  );
 
-  return Object.freeze([
-    // `NAME=value` and `NAME: value` lines, as printed by `env`,
-    // `heroku config` and `.env` files. The name must be upper case, as env
-    // vars are, so a log line such as `max_tokens=5` is left to the rules
-    // below.
-    rule(
-      'env-line',
-      /^[ \t]{0,32}(?:export[ \t]{1,8})?(?<name>[A-Z][A-Z0-9_]{0,127})[ \t]{0,64}[=:][ \t]{0,64}(?=[^\r\n])/gm,
-      () => 'line'
-    ),
-    // `name: value` lines in any case, at the start of a line or after a log
-    // prefix that ends in `]:`: YAML, prose and prefixed log lines
-    // (`app[web.1]: DB_PASSWORD: …`).
-    rule(
-      'colon-line',
-      /^[ \t]{0,32}(?:[^\r\n]{0,256}?\]:[ \t]{1,8})?(?<name>[A-Za-z][\w.-]{0,63})[ \t]{0,8}:[ \t]{0,64}(?=[^\r\n])/gm,
-      () => 'line'
-    ),
-    // A quoted value after a name and `:` anywhere in a line: JSON
-    // (`"password":"…"`), JSON inside a JSON string (`\"password\":\"…\"`),
-    // and util.inspect output (`{ password: '…' }`, `{ 'api-key': '…' }`).
-    rule(
-      'quoted',
-      /(?<![\w$\\])(?:(\\?)(["']))?(?<name>[A-Za-z_$][\w.$-]{0,63})\1\2[ \t]{0,8}:[ \t]{0,8}/g,
-      () => 'quoted'
-    ),
-    // `name=value` anywhere in a line, in any case: logfmt, prefixed log
-    // lines (`app[web.1]: SECRET_KEY=…`), CLI flags (`--token=…`) and query
-    // strings, where the value also stops at `&`.
-    rule(
-      'inline',
-      /(?<![\w.-])-{0,2}(?<name>[A-Za-z][\w.-]{0,63})[ \t]{0,8}=[ \t]{0,8}/g,
-      (text, index) =>
-        text[index - 1] === '?' || text[index - 1] === '&' ? 'query' : 'bare'
-    ),
-  ]);
+  return Object.freeze({
+    name: 'name-value',
+    apply(text: string, replace: (secret: string) => string): string {
+      let out = text;
+      for (const { pattern, mode } of passes) {
+        out = replacePairs(out, pattern, mode, isSensitive, replace);
+      }
+      return out;
+    },
+  });
 }

@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import {
   CREDENTIAL_PATTERNS,
   URL_RULE,
-  createNameValueRules,
+  createNameValueRule,
 } from '../patterns.js';
 import { isSensitiveName } from '../presets.js';
 import { Scrubber } from '../scrubber.js';
+import type { TextRule } from '../types.js';
+import type { NameValueForm } from './name-value.js';
 
 /*
  * Every fake credential is built from pieces so the source never holds a
@@ -47,14 +49,14 @@ const MULTILINE_PEM = [
 const R = '[REDACTED]';
 const scrubber = new Scrubber({
   replacement: R,
-  patterns: [...createNameValueRules(), ...CREDENTIAL_PATTERNS, URL_RULE],
+  patterns: [createNameValueRule(), ...CREDENTIAL_PATTERNS, URL_RULE],
 });
 const scrub = (text: string): { text: string; count: number } => {
   const { text: out, count } = scrubber.scrubText(text);
   return { text: out, count };
 };
 
-describe('createNameValueRules with CREDENTIAL_PATTERNS and URL_RULE', () => {
+describe('createNameValueRule with CREDENTIAL_PATTERNS and URL_RULE', () => {
   describe('credentials', () => {
     it.each([
       ['a GitHub token', `pushed with ${GITHUB} today`, GITHUB],
@@ -313,6 +315,47 @@ describe('createNameValueRules with CREDENTIAL_PATTERNS and URL_RULE', () => {
       );
     });
 
+    it.each([
+      ['a form body', 'password=abc&user=1', `password=${R}&user=1`],
+      [
+        'a fragment',
+        'GET /cb#access_token=abc&state=2',
+        `GET /cb#access_token=${R}&state=2`,
+      ],
+      [
+        'a query and fragment',
+        'GET /x?a=1#access_token=abc&state=2',
+        `GET /x?a=1#access_token=${R}&state=2`,
+      ],
+      ['; separators', 'a=1;password=abc;b=2', `a=1;password=${R};b=2`],
+      [
+        'a value before a fragment',
+        'GET /x?token=abc#top',
+        `GET /x?token=${R}#top`,
+      ],
+    ])(
+      'replaces one value in %s, counted once, with or without URL_RULE',
+      (_label, text, out) => {
+        expect(scrub(text)).toEqual({ text: out, count: 1 });
+        const alone = new Scrubber({
+          replacement: R,
+          patterns: [createNameValueRule()],
+        });
+        expect(alone.scrubText(text)).toEqual({
+          text: out,
+          scrubbed: true,
+          count: 1,
+        });
+      }
+    );
+
+    it('reads a flag at the start of the text to whitespace', () => {
+      expect(scrub('--db-password=Xy7;Qz9&mK now')).toEqual({
+        text: `--db-password=${R} now`,
+        count: 1,
+      });
+    });
+
     it('replaces a quoted value with no closing quote to the end of the line', () => {
       expect(scrub('app[web.1]: token="abc123 truncated\nnext=1')).toEqual({
         text: `app[web.1]: token="${R}\nnext=1`,
@@ -461,39 +504,89 @@ describe('createNameValueRules with CREDENTIAL_PATTERNS and URL_RULE', () => {
     });
   });
 
-  describe('createNameValueRules', () => {
+  describe('createNameValueRule', () => {
     it('takes a name test', () => {
-      const rules = createNameValueRules({
+      const rule = createNameValueRule({
         isSensitiveName: (name) =>
           isSensitiveName(name) || /_UR[LI]$/i.test(name),
       });
-      const custom = new Scrubber({ replacement: R, patterns: rules });
+      const custom = new Scrubber({ replacement: R, patterns: [rule] });
       expect(
         custom.scrubText('WEBHOOK_URL=https://h.example.com/x\nPORT=5000').text
       ).toBe(`WEBHOOK_URL=${R}\nPORT=5000`);
       expect(scrub('WEBHOOK_URL=https://h.example.com/x').count).toBe(0);
     });
 
-    it('returns four frozen, named rules', () => {
-      const rules = createNameValueRules();
-      expect(Object.isFrozen(rules)).toBe(true);
-      expect(rules.map((rule) => rule.name)).toEqual([
-        'env-line',
-        'colon-line',
-        'quoted',
-        'inline',
-      ]);
+    it('takes isSensitiveName: undefined as the default', () => {
+      const rule = createNameValueRule({ isSensitiveName: undefined });
+      expect(
+        new Scrubber({ patterns: [rule] }).scrubText('token=abc').text
+      ).toBe('token=[SCRUBBED]');
     });
 
-    it('works when the name test scrubs text with the same rules', () => {
-      const inner = new Scrubber({ patterns: createNameValueRules() });
-      const rules = createNameValueRules({
+    it('returns one frozen rule named name-value', () => {
+      const rule = createNameValueRule();
+      expect(Object.isFrozen(rule)).toBe(true);
+      expect(rule.name).toBe('name-value');
+    });
+
+    it.each([
+      ['env-line', 'API_KEY=abc def', 'API_KEY=[SCRUBBED]'],
+      ['colon-line', 'api_key: abc def', 'api_key: [SCRUBBED]'],
+      ['quoted', '{"api_key":"abc def"}', '{"api_key":"[SCRUBBED]"}'],
+      ['inline', 'x api_key=abc def', 'x api_key=[SCRUBBED] def'],
+    ] as const)('finds only the %s form when asked: %s', (form, text, out) => {
+      const only = new Scrubber({
+        patterns: [createNameValueRule({ forms: [form] })],
+      });
+      expect(only.scrubText(text).text).toBe(out);
+    });
+
+    it('leaves out the forms not asked for', () => {
+      const prose = new Scrubber({
+        patterns: [createNameValueRule({ forms: ['quoted', 'inline'] })],
+      });
+      expect(prose.scrubText('Token: expired, run heroku login').text).toBe(
+        'Token: expired, run heroku login'
+      );
+      expect(scrub('Token: expired, run heroku login').text).toBe(
+        `Token: ${R}`
+      );
+    });
+
+    it('applies the forms in its own order, whatever order they are given in', () => {
+      const text = 'API_KEY="abc" def';
+      const given = new Scrubber({
+        patterns: [createNameValueRule({ forms: ['quoted', 'env-line'] })],
+      });
+      const listed = new Scrubber({
+        patterns: [createNameValueRule({ forms: ['env-line', 'quoted'] })],
+      });
+      expect(given.scrubText(text)).toEqual(listed.scrubText(text));
+    });
+
+    it('finds nothing with forms: []', () => {
+      const none = new Scrubber({
+        patterns: [createNameValueRule({ forms: [] })],
+      });
+      expect(none.scrubText('API_KEY=abc\ntoken=x').scrubbed).toBe(false);
+    });
+
+    it('throws a RangeError for an unknown form', () => {
+      expect(() =>
+        createNameValueRule({ forms: ['yaml' as NameValueForm] })
+      ).toThrow(new RangeError('Unknown name/value form: yaml'));
+    });
+
+    it('works when the name test scrubs text with the same rule', () => {
+      const inner = new Scrubber({ patterns: [createNameValueRule()] });
+      const rule = createNameValueRule({
         isSensitiveName: (name) => {
           inner.scrubText('password=x token=y\nAPI_KEY=z');
           return isSensitiveName(name);
         },
       });
-      const outer = new Scrubber({ patterns: rules });
+      const outer = new Scrubber({ patterns: [rule] });
       expect(
         outer.scrubText('password=a user=b token=c\nAPI_KEY=d\nPORT=1').text
       ).toBe(
@@ -501,19 +594,19 @@ describe('createNameValueRules with CREDENTIAL_PATTERNS and URL_RULE', () => {
       );
     });
 
-    it('works when the name test reuses a rule', () => {
+    it('works when the name test reuses the rule', () => {
       let inside = false;
-      const rules = createNameValueRules({
+      const rule: TextRule = createNameValueRule({
         isSensitiveName: (name) => {
           if (!inside) {
             inside = true;
-            rules[3]?.apply('a=1 password=2', (secret) => secret);
+            rule.apply('a=1 password=2', (secret) => secret);
             inside = false;
           }
           return isSensitiveName(name);
         },
       });
-      const outer = new Scrubber({ patterns: rules });
+      const outer = new Scrubber({ patterns: [rule] });
       expect(outer.scrubText('x=1 password=a y=2 token=b').text).toBe(
         'x=1 password=[SCRUBBED] y=2 token=[SCRUBBED]'
       );

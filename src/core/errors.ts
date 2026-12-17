@@ -4,7 +4,7 @@ import {
   fetchObjectKind,
 } from './fetch-objects.js';
 import { ownKeys, read, UNREADABLE } from './safe-read.js';
-import type { PatternResult } from './scrubber.js';
+import type { PatternResult } from './types.js';
 
 /** A string an Error conversion scrubbed, and how many values it replaced. */
 export interface ErrorScrub {

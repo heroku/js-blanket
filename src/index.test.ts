@@ -9,8 +9,8 @@ import {
   HOME_PATH_PATTERNS,
   PII_PATTERNS,
   URL_RULE,
-  createNameValueRules,
-  createValuesRule,
+  createNameValueRule,
+  createKnownValuesRule,
   isSensitiveName,
 } from './index.js';
 import * as api from './index.js';
@@ -36,8 +36,8 @@ describe('js-blanket', () => {
   it('exports the name/value and known-value rules', () => {
     const scrubber = new Scrubber({
       patterns: [
-        createValuesRule(['known-value'], { minLength: 8 }),
-        ...createNameValueRules(),
+        createKnownValuesRule(['known-value'], { minLength: 8 }),
+        createNameValueRule(),
         ...CREDENTIAL_PATTERNS,
         ...PII_PATTERNS,
         ...HOME_PATH_PATTERNS,
@@ -46,7 +46,6 @@ describe('js-blanket', () => {
     expect(
       scrubber.scrubText('API_TOKEN=abc\nsaw known-value for a@b.co').text
     ).to.equal('API_TOKEN=[SCRUBBED]\nsaw [SCRUBBED] for [SCRUBBED]');
-    expect(createNameValueRules()).to.have.length(4);
   });
 
   it('creates and uses Scrubber instances for field-based scrubbing', () => {

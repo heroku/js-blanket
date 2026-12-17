@@ -6,22 +6,32 @@ import {
   CREDENTIAL_PATTERNS,
   HOME_PATH_PATTERNS,
   PII_PATTERNS,
-  createValuesRule,
+  createKnownValuesRule,
 } from '../patterns.js';
 import { Scrubber } from '../scrubber.js';
+import type {
+  KnownValueVariant,
+  KnownValuesRuleOptions,
+} from './known-values.js';
 
 const scrubWith = (
   values: Iterable<string>,
-  options: Parameters<typeof createValuesRule>[1],
+  options: KnownValuesRuleOptions,
   text: string
 ): { text: string; count: number } => {
   const { text: out, count } = new Scrubber({
-    patterns: [createValuesRule(values, options)],
+    patterns: [createKnownValuesRule(values, options)],
   }).scrubText(text);
   return { text: out, count };
 };
 
-describe('createValuesRule', () => {
+/** 1,000 values with no shared prefix, so the matcher can't share work. */
+const VALUES = Array.from(
+  { length: 1000 },
+  (_, i) => `${((i + 1) * 2654435761).toString(36)}-${'x'.repeat(i % 40)}`
+);
+
+describe('createKnownValuesRule', () => {
   it('replaces each value wherever it appears', () => {
     expect(
       scrubWith(
@@ -88,30 +98,115 @@ describe('createValuesRule', () => {
     ).toBe('[SCRUBBED]');
   });
 
-  it('replaces hex and base64 only when asked', () => {
+  it('replaces hex only when asked', () => {
     const value = 'token-1234';
     const hex = Buffer.from(value).toString('hex');
-    const base64 = Buffer.from(value).toString('base64');
-    const text = `${hex} ${hex.toUpperCase()} ${base64}`;
+    const text = `${hex} ${hex.toUpperCase()}`;
     expect(scrubWith([value], { minLength: 4 }, text).count).toBe(0);
     expect(
-      scrubWith([value], { minLength: 4, variants: ['hex', 'base64'] }, text)
-    ).toEqual({ text: '[SCRUBBED] [SCRUBBED] [SCRUBBED]', count: 3 });
+      scrubWith([value], { minLength: 4, variants: ['hex'] }, text)
+    ).toEqual({ text: '[SCRUBBED] [SCRUBBED]', count: 2 });
   });
 
-  it.each(['a', 'ab', 'abc', 'é', 'ü€😀'])(
-    'writes base64 like Buffer for %j',
+  it.each(['a', 'ab', 'é', 'ü€😀'])(
+    'writes hex like Buffer for %j',
     (value) => {
-      const base64 = Buffer.from(value).toString('base64');
+      const hex = Buffer.from(value).toString('hex');
       expect(
-        scrubWith(
-          [value],
-          { minLength: 1, variants: ['base64'] },
-          `<${base64}>`
-        ).text
+        scrubWith([value], { minLength: 1, variants: ['hex'] }, `<${hex}>`).text
       ).toBe('<[SCRUBBED]>');
     }
   );
+
+  it('throws a RangeError for the base64 variant, which is not offered', () => {
+    expect(() =>
+      createKnownValuesRule(['s3cr3t-value'], {
+        minLength: 8,
+        variants: ['base64' as KnownValueVariant],
+      })
+    ).toThrow(new RangeError('Unknown value variant: base64'));
+  });
+
+  // How other languages percent-encode `S3CR3T!pass(1)*'~ x/y@z`.
+  it.each([
+    ['encodeURIComponent', "S3CR3T!pass(1)*'~%20x%2Fy%40z"],
+    [
+      "Python's quote, Go's PathEscape",
+      'S3CR3T%21pass%281%29%2A%27~%20x%2Fy%40z',
+    ],
+    [
+      "Python's urlencode, Go's QueryEscape",
+      'S3CR3T%21pass%281%29%2A%27~+x%2Fy%40z',
+    ],
+    ["Java's URLEncoder", 'S3CR3T%21pass%281%29*%27%7E+x%2Fy%40z'],
+    [".NET's WebUtility", 'S3CR3T!pass(1)*%27%7E+x%2Fy%40z'],
+    [".NET's HttpUtility, in lower case", 'S3CR3T!pass(1)*%27%7e+x%2fy%40z'],
+    ["PHP's urlencode", 'S3CR3T%21pass%281%29%2A%27%7E+x%2Fy%40z'],
+  ])('replaces a value percent-encoded as %s does', (_encoder, encoded) => {
+    expect(
+      scrubWith(
+        ["S3CR3T!pass(1)*'~ x/y@z"],
+        { minLength: 8 },
+        `GET /x?p=${encoded}&q=1`
+      )
+    ).toEqual({ text: 'GET /x?p=[SCRUBBED]&q=1', count: 1 });
+  });
+
+  it('takes a value of 16,384 characters as matched, and no longer', () => {
+    const fits = 'v'.repeat(16_384);
+    expect(scrubWith([fits], { minLength: 8 }, `x ${fits} y`).text).toBe(
+      'x [SCRUBBED] y'
+    );
+    expect(() => createKnownValuesRule([`${fits}v`], { minLength: 8 })).toThrow(
+      RangeError
+    );
+    // Its url form is longer than the value.
+    expect(() =>
+      createKnownValuesRule([' '.repeat(5462)], { minLength: 8 })
+    ).toThrow(
+      new RangeError(
+        'A value is longer than 16384 characters as matched (16386)'
+      )
+    );
+    expect(() =>
+      createKnownValuesRule([' '.repeat(5462)], { minLength: 8, variants: [] })
+    ).not.toThrow();
+  });
+
+  it('takes options set to undefined as the defaults', () => {
+    expect(
+      scrubWith(
+        ['s3cr3t value'],
+        {
+          minLength: 8,
+          onShort: undefined,
+          caseInsensitive: undefined,
+          variants: undefined,
+        },
+        's3cr3t%20value'
+      ).count
+    ).toBe(1);
+  });
+
+  it('matches in any case a value that starts with a letter that folds', () => {
+    expect(
+      scrubWith(
+        ['ßecret-value', 'émile-value', 'Ωmega-value'],
+        { minLength: 8, caseInsensitive: true },
+        'ßECRET-VALUE ÉMILE-VALUE ωMEGA-VALUE'
+      )
+    ).toEqual({ text: '[SCRUBBED] [SCRUBBED] [SCRUBBED]', count: 3 });
+  });
+
+  it('finds values that start where another one failed to match', () => {
+    expect(
+      scrubWith(
+        ['abcdef-value', 'bcdefg-value'],
+        { minLength: 8 },
+        'xabcdbcdefg-value abcdef-valuey'
+      )
+    ).toEqual({ text: 'xabcd[SCRUBBED] [SCRUBBED]y', count: 2 });
+  });
 
   it('matches only as written with variants: []', () => {
     expect(
@@ -167,13 +262,13 @@ describe('createValuesRule', () => {
 
   it('throws for a short value with onShort: throw', () => {
     expect(() =>
-      createValuesRule(['abc'], { minLength: 8, onShort: 'throw' })
+      createKnownValuesRule(['abc'], { minLength: 8, onShort: 'throw' })
     ).toThrow(RangeError);
   });
 
   it('counts nothing on a second pass', () => {
     const scrubber = new Scrubber({
-      patterns: [createValuesRule(['s3cr3t-value'], { minLength: 8 })],
+      patterns: [createKnownValuesRule(['s3cr3t-value'], { minLength: 8 })],
     });
     const once = scrubber.scrubText('x s3cr3t-value y').text;
     expect(scrubber.scrubText(once)).toMatchObject({ text: once, count: 0 });
@@ -200,17 +295,17 @@ describe('createValuesRule', () => {
     });
   });
 
-  it('returns a frozen rule named values', () => {
-    const rule = createValuesRule(['s3cr3t-value'], { minLength: 8 });
-    expect(rule.name).toBe('values');
+  it('returns a frozen rule named known-values', () => {
+    const rule = createKnownValuesRule(['s3cr3t-value'], { minLength: 8 });
+    expect(rule.name).toBe('known-values');
     expect(Object.isFrozen(rule)).toBe(true);
   });
 
   it('takes 1,000 values and no more', () => {
     const values = Array.from({ length: 1000 }, (_, i) => `value-${i}-padding`);
-    expect(() => createValuesRule(values, { minLength: 8 })).not.toThrow();
+    expect(() => createKnownValuesRule(values, { minLength: 8 })).not.toThrow();
     expect(() =>
-      createValuesRule([...values, 'one-more-value'], { minLength: 8 })
+      createKnownValuesRule([...values, 'one-more-value'], { minLength: 8 })
     ).toThrow(RangeError);
   });
 
@@ -224,9 +319,9 @@ describe('createValuesRule', () => {
     ['an unknown variant', { minLength: 8, variants: ['rot13'] }, RangeError],
   ])('throws for %s', (_label, options, error) => {
     expect(() =>
-      createValuesRule(
+      createKnownValuesRule(
         ['s3cr3t-value'],
-        options as unknown as Parameters<typeof createValuesRule>[1]
+        options as unknown as Parameters<typeof createKnownValuesRule>[1]
       )
     ).toThrow(error);
   });
@@ -237,13 +332,15 @@ describe('createValuesRule', () => {
     ['a plain object', { a: 's3cr3t-value' }],
   ])('throws a TypeError when values is %s', (_label, values) => {
     expect(() =>
-      createValuesRule(values as unknown as Iterable<string>, { minLength: 8 })
+      createKnownValuesRule(values as unknown as Iterable<string>, {
+        minLength: 8,
+      })
     ).toThrow(TypeError);
   });
 
   it('throws a TypeError for a value that is not a string', () => {
     expect(() =>
-      createValuesRule(['ok-value', 42] as unknown as string[], {
+      createKnownValuesRule(['ok-value', 42] as unknown as string[], {
         minLength: 8,
       })
     ).toThrow(TypeError);
@@ -255,24 +352,36 @@ describe('createValuesRule', () => {
     ).toBe('x [SCRUBBED] y');
   });
 
-  it('scans 1 MB for 1,000 values in under 2 seconds', () => {
-    // Values with no shared prefix, so the regex can't share work.
-    const values = Array.from(
-      { length: 1000 },
-      (_, i) => `${((i + 1) * 2654435761).toString(36)}-${'x'.repeat(i % 40)}`
-    );
-    const rule = createValuesRule(values, {
+  // One RegExp for all the strings took Node 20 and 22 about 25 seconds to
+  // compile, on the first scan.
+  it('builds and first runs with 1,000 values and every variant in under 2 seconds', () => {
+    const started = Date.now();
+    const rule = createKnownValuesRule(VALUES, {
       minLength: 8,
-      variants: ['json', 'inspect', 'url', 'newlines', 'hex', 'base64'],
+      variants: ['json', 'inspect', 'url', 'newlines', 'hex'],
     });
-    const line = `2026-12-11T10:00:00Z app[web.1]: GET /items 200 request_id=abc ${values[500] ?? ''}\n`;
+    expect(rule.apply('hello world', (secret) => `<${secret}>`)).toBe(
+      'hello world'
+    );
+    expect(Date.now() - started).toBeLessThan(2_000);
+  }, 60_000);
+
+  it('scans 1 MB for 1,000 values in under 2 seconds', () => {
+    const rule = createKnownValuesRule(VALUES, {
+      minLength: 8,
+      variants: ['json', 'inspect', 'url', 'newlines', 'hex'],
+    });
+    const hex = Buffer.from(VALUES[7] ?? '').toString('hex');
+    const line = `2026-12-11T10:00:00Z app[web.1]: GET /items 200 request_id=abc ${VALUES[500] ?? ''} ${hex}\n`;
     const big = line.repeat(Math.ceil((1024 * 1024) / line.length));
     const scrubber = new Scrubber({ patterns: [rule] });
     const started = Date.now();
-    const { text } = scrubber.scrubText(big);
+    const { text, count } = scrubber.scrubText(big);
     expect(Date.now() - started).toBeLessThan(2_000);
-    expect(text).not.toContain(values[500]);
-  }, 30_000);
+    expect(text).not.toContain(VALUES[500]);
+    expect(text).not.toContain(hex);
+    expect(count).toBe(2 * Math.ceil((1024 * 1024) / line.length));
+  }, 60_000);
 });
 
 describe('the telemetry combination', () => {

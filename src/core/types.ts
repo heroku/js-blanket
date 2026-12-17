@@ -7,7 +7,7 @@ export type FieldMatcher = string | RegExp | ((key: string) => boolean);
 
 /**
  * A text rule: scrubbing that a single RegExp can't express, such as the
- * rules from `createNameValueRules`, which replace a value only when its name
+ * rules from `createNameValueRule`, which replace a value only when its name
  * is sensitive.
  * Pass one in `patterns` alongside RegExps.
  *
@@ -18,6 +18,12 @@ export type FieldMatcher = string | RegExp | ((key: string) => boolean);
  * `name=` pairs of it), and counts only the replacements. Calling it is how a
  * rule's replacements reach `scrubbed`, `scrubbedPaths` and `count`.
  * `apply` must return a string; anything else throws a TypeError.
+ *
+ * `replace` uses only its first argument, so it can be passed straight to
+ * `String.prototype.replace` as below. With `scrubText`'s `maxLength`,
+ * `apply` may be given only the start of the text, a little past the cut, so
+ * a match longer than 16,384 characters that crosses the cut can be kept in
+ * part.
  *
  * @example
  * ```typescript
@@ -124,7 +130,7 @@ export interface ScrubConfig {
    *
    * **Note**: Patterns are applied to string values only, not to field names or paths.
    *
-   * An entry can also be a `TextRule` (see `createNameValueRules` and
+   * An entry can also be a `TextRule` (see `createNameValueRule` and
    * `URL_RULE`). Entries run in order, each on the output of the one before.
    *
    * @example
@@ -243,7 +249,7 @@ export interface ScrubConfig {
    *
    * @default false
    */
-  fetchObjects?: boolean;
+  fetchObjects?: boolean | undefined;
 
   /**
    * Report how many values were replaced, in `ScrubResult.count`. A field or
@@ -252,7 +258,7 @@ export interface ScrubConfig {
    *
    * @default false
    */
-  count?: boolean;
+  count?: boolean | undefined;
 
   /**
    * Build the output from ordinary objects instead of null-prototype ones, so
@@ -262,7 +268,7 @@ export interface ScrubConfig {
    *
    * @default false
    */
-  plainObjects?: boolean;
+  plainObjects?: boolean | undefined;
 }
 
 /**
@@ -323,16 +329,18 @@ export interface ScrubResult<T> {
 export interface ScrubTextOptions {
   /**
    * The most characters to keep. Longer text is scanned somewhat past the cut
-   * (at least 16,384 characters, the longest credential the patterns match),
+   * (at least 16,384 characters, the longest match of the built-in patterns),
    * so a credential that crosses the cut is still replaced, and then cut, with
    * `truncatedMarker` added. Scanning time grows with the length scanned, so
    * this also bounds the work for very long text. The output is at most
    * `maxLength` characters plus the marker.
    *
    * A JWT is matched at any length, so one longer than the margin that crosses
-   * the cut can be kept in part. Its signature, past the cut, is dropped.
+   * the cut can be kept in part. Its signature, past the cut, is dropped. The
+   * same goes for a TextRule or RegExp of your own whose match can be longer
+   * than the margin.
    */
-  maxLength?: number;
+  maxLength?: number | undefined;
 
   /**
    * Added to text cut at `maxLength`: a string, or a function given how many
@@ -341,7 +349,7 @@ export interface ScrubTextOptions {
    *
    * @default ' [truncated]'
    */
-  truncatedMarker?: string | ((omitted: number) => string);
+  truncatedMarker?: string | ((omitted: number) => string) | undefined;
 }
 
 /** The result of `Scrubber.scrubText`. */
@@ -355,4 +363,18 @@ export interface ScrubTextResult {
    * `maxLength` cut.
    */
   count: number;
+}
+
+/**
+ * The result of running the patterns over one string. Internal: not
+ * exported from the package.
+ */
+export interface PatternResult {
+  text: string;
+  count: number;
+  /**
+   * How much longer the replacements made the text, summed over those that
+   * made it longer.
+   */
+  growth: number;
 }

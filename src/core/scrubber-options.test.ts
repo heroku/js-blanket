@@ -5,6 +5,7 @@ import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { CREDENTIAL_PATTERNS, PII_PATTERNS } from './patterns.js';
 import { HEROKU_FIELDS } from './presets.js';
+import { SCRUB_MARGIN } from './scrub-margin.js';
 import { Scrubber } from './scrubber.js';
 import type { TextRule } from './types.js';
 
@@ -54,6 +55,19 @@ describe('count', () => {
     const result = scrubber.scrub({ a: { err }, b: { err } });
     expect(result.count).toBe(3); // two in a.err.message, and b.err
     expect(result.scrubbedPaths).toEqual(['a.err.message', 'b.err']);
+  });
+
+  it('counts a string in an Error once when a path replaces it whole', () => {
+    const e = Object.assign(new Error('m'), { extra: '/Users/bob/x' });
+    e.stack = 'Error: m';
+    const result = new Scrubber({
+      errors: true,
+      paths: ['e.extra'],
+      count: true,
+    }).scrub({ e });
+    expect(result.data.e.extra).toBe('[SCRUBBED]');
+    expect(result.count).toBe(1);
+    expect(result.scrubbedPaths).toEqual(['e.extra']);
   });
 
   it('counts a shared Error each time it appears', () => {
@@ -343,8 +357,48 @@ describe('scrubText', () => {
   it('keeps the output within maxLength when scrubbing makes text longer', () => {
     // `sig=x` becomes `sig=[SCRUBBED]`.
     const result = scrubber.scrubText('?sig=x', { maxLength: 6 });
-    expect(result.text).toBe('?sig=[ [truncated]');
-    expect(result.count).toBe(1);
+    expect(result).toEqual({
+      text: '?sig=[ [truncated]',
+      scrubbed: true,
+      count: 1,
+    });
+    // Cut before the replacement, there's no partial value either.
+    expect(scrubber.scrubText('?sig=x', { maxLength: 4 })).toEqual({
+      text: '?sig [truncated]',
+      scrubbed: true,
+      count: 1,
+    });
+  });
+
+  it('keeps maxLength characters when replacements shrink and grow the window', () => {
+    // The token shrinks the text by 24 characters and each `a` grows it by 9.
+    // A window that grew more than it shrank is still scanned again, or the
+    // output would come up 24 characters short.
+    const mixed = new Scrubber({ patterns: [/tok_[A-Z]{30}/g, /a/g] });
+    const token = `tok_${'Q'.repeat(30)}`;
+    const text = `${token}${'a'.repeat(10)}${'b'.repeat(4 * SCRUB_MARGIN)}`;
+    const { text: out } = mixed.scrubText(text, { maxLength: 1000 });
+    expect(out).toBe(
+      `${'[SCRUBBED]'.repeat(11)}${'b'.repeat(1000 - 110)} [truncated]`
+    );
+  });
+
+  it('replaces a JWT that crosses the cut', () => {
+    const segment = (json: object): string =>
+      Buffer.from(JSON.stringify(json)).toString('base64url');
+    const jwt = [
+      segment({ alg: 'HS256', typ: 'JWT' }),
+      segment({ sub: 'u'.repeat(150), iat: 1_700_000_000, scope: 'global' }),
+      'S'.repeat(86),
+    ].join('.');
+    expect(jwt.length).toBeGreaterThan(300);
+    for (const offset of [1, 100, jwt.length - 1]) {
+      const text = `${'x'.repeat(SCRUB_MARGIN - offset)} ${jwt} ${'y'.repeat(3 * SCRUB_MARGIN)}`;
+      const result = scrubber.scrubText(text, { maxLength: SCRUB_MARGIN });
+      expect(result.text).not.toContain('eyJ');
+      expect(result.text).not.toContain('SSSS');
+      expect(result.count).toBe(1);
+    }
   });
 
   it('replaces a credential that crosses the cut', () => {
@@ -358,8 +412,12 @@ describe('scrubText', () => {
     }
   });
 
-  it('scans far enough past the cut for a credential at the 16,384 limit', () => {
-    const long = `Authorization: Bearer ${'Ab1'.repeat(5461)}`; // 16,383 chars
+  it('scans far enough past the cut for a credential at the margin', () => {
+    const value = 'Ab1'
+      .repeat(Math.ceil(SCRUB_MARGIN / 3))
+      .slice(0, SCRUB_MARGIN - 22);
+    const long = `Authorization: Bearer ${value}`;
+    expect(long.length).toBe(SCRUB_MARGIN);
     const text = `${'x'.repeat(50)}${long} ${'y'.repeat(200_000)}`;
     const { text: out } = scrubber.scrubText(text, { maxLength: 100 });
     expect(out).not.toContain('Ab1');
@@ -367,7 +425,8 @@ describe('scrubText', () => {
 
   it('scans a longer window when scrubbing shortens the text a lot', () => {
     // Each 40-character token becomes 10 characters. The first window,
-    // 36,384 characters, scrubs to under 16,384, which would keep nothing.
+    // 20,000 + SCRUB_MARGIN characters, scrubs to under SCRUB_MARGIN, which
+    // would keep nothing.
     const tokens = Array.from({ length: 2000 }, () => ghToken).join(' ');
     const text = `${tokens} ${'z'.repeat(100_000)}`;
     const { text: out } = scrubber.scrubText(text, { maxLength: 20_000 });
@@ -382,7 +441,7 @@ describe('scrubText', () => {
     const longer = new Scrubber({
       patterns: [/tok_(?:aQ){4000}/g, /z{1,1000}/g, /a/g],
     });
-    const windowEnd = 2 * (1000 + 16_384);
+    const windowEnd = 2 * (1000 + SCRUB_MARGIN);
     const text = `${'z'.repeat(windowEnd - 4000)}tok_${'aQ'.repeat(6000)}`;
     const { text: out } = longer.scrubText(text, { maxLength: 1000 });
     expect(out).not.toContain('tok_');
@@ -406,7 +465,8 @@ describe('scrubText', () => {
     const text = `Bearer ${hrkuToken} `.repeat(500_000); // ~30 MB
     const start = performance.now();
     const { text: out } = scrubber.scrubText(text, { maxLength: 1000 });
-    expect(performance.now() - start).toBeLessThan(500);
+    // About 5 ms; scanning all 30 MB takes over 700 ms.
+    expect(performance.now() - start).toBeLessThan(200);
     expect(out).not.toContain('HRKU-');
   });
 });
@@ -557,6 +617,20 @@ describe('fetchObjects', () => {
     expect(data.fake).toEqual({ method: 'GET', url: '/x' });
     expect(data.throwing).toEqual({ a: 1 });
     expect(data.brokenHeaders).toEqual({});
+  });
+
+  it('reads at most 100,000 entries of a Headers object', () => {
+    const endless = {
+      [Symbol.toStringTag]: 'Headers',
+      *[Symbol.iterator]() {
+        for (;;) {
+          yield ['x-forever', 'v'];
+        }
+      },
+    };
+    const { data } = new Scrubber({ fetchObjects: true }).scrub({ endless });
+    const value = (data.endless as Record<string, string>)['x-forever'];
+    expect(value?.split(', ')).toHaveLength(100_000);
   });
 
   it('is off with recursive: false', () => {
