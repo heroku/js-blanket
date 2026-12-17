@@ -387,16 +387,15 @@ urls.scrubText('/callback?code=abc123&state=xyz').text;
 
 `createNameValueRule()` builds a text rule for values labelled with a name that
 `isSensitiveName` says is sensitive, in command output, logs and config dumps.
-It reads four forms, and `forms` picks which:
+It reads four forms:
 
-- `'env-line'`: `NAME=value` and `NAME: value` lines, such as `env`, `.env`
-  files and `heroku config` output, also after `export`;
-- `'colon-line'`: `name: value` lines in any case, also after a log prefix
-  ending in `]:` (`app[web.1]: password: …`);
-- `'quoted'`: quoted values after a name and `:` anywhere: JSON, JSON inside a
-  JSON string, and `util.inspect` output;
-- `'inline'`: `name=value` pairs anywhere: logfmt, `--token=…` flags and query
-  strings.
+- `NAME=value` and `NAME: value` lines, such as `env`, `.env` files and
+  `heroku config` output, also after `export`;
+- `name: value` lines in any case, also after a log prefix ending in `]:`
+  (`app[web.1]: password: …`);
+- quoted values after a name and `:` anywhere: JSON, JSON inside a JSON string,
+  and `util.inspect` output;
+- `name=value` pairs anywhere: logfmt, `--token=…` flags and query strings.
 
 A quoted value is replaced inside its quotes. An unquoted value on a line of its
 own runs to the end of the line, so a value with spaces is replaced whole.
@@ -425,9 +424,7 @@ output.scrubText(
 // 'DATABASE_URL: [SCRUBBED]\nWEB_CONCURRENCY: 2\nat=info password=[SCRUBBED] status=200'
 ```
 
-To change which names count, pass your own test. To read only some forms, such
-as error messages where a line like `Token: expired, run heroku login` is prose,
-pass `forms`:
+To change which names count, pass your own test:
 
 ```typescript
 import { createNameValueRule, isSensitiveName } from '@heroku/js-blanket';
@@ -435,7 +432,6 @@ import { createNameValueRule, isSensitiveName } from '@heroku/js-blanket';
 const rule = createNameValueRule({
   isSensitiveName: (name) => isSensitiveName(name) || /_UR[LI]$/i.test(name),
 });
-const inErrors = createNameValueRule({ forms: ['quoted', 'inline'] });
 ```
 
 ### Known Values
@@ -463,6 +459,8 @@ const scrubber = new Scrubber({
   patterns: [
     createKnownValuesRule([token, ...Object.values(configVars)], {
       minLength: 8,
+      // Config vars hold short values such as `2` that aren't secret.
+      onShort: 'skip',
     }),
     ...CREDENTIAL_PATTERNS,
   ],
@@ -470,14 +468,16 @@ const scrubber = new Scrubber({
 ```
 
 `minLength` is required, since a short value like `1` or `true` would be
-replaced all over the text. A shorter value is skipped; with `onShort: 'drop'`,
-text that contains one is replaced whole instead, and with `onShort: 'throw'`
-building the rule throws. `caseInsensitive: true` matches in any case. A rule
-takes any number of values, of any length: scanning takes about as long for
-50,000 values as for 10, and building the rule takes time and memory in
-proportion to them. `scrubText` with `maxLength` replaces a value that crosses
-the cut whole only if it's at most 16,384 characters in the form found, the most
-it scans past the cut; a longer one there can be kept in part.
+replaced all over the text. Text that contains a shorter value is replaced
+whole, so a short secret can't get through. With `onShort: 'skip'` the value is
+ignored instead; use it when some values aren't secret, as config var values
+such as `2` often aren't. With `onShort: 'throw'` building the rule throws.
+Values are matched in any case; pass `caseInsensitive: false` to match them only
+as given. A rule takes any number of values, of any length: scanning takes about
+as long for 50,000 values as for 10, and building the rule takes time and memory
+in proportion to them. `scrubText` with `maxLength` replaces a value that
+crosses the cut whole only if it's at most 16,384 characters in the form found,
+the most it scans past the cut; a longer one there can be kept in part.
 
 ### Other Options
 
@@ -491,8 +491,6 @@ it scans past the cut; a longer one there can be kept in part.
   replaced and the URLs are scrubbed with `URL_RULE`, so a summary shows no more
   credentials than `{}` did. Use `fields` such as `HEROKU_FIELDS` for other
   secret headers.
-- `count: true` adds `count` to the result: how many values were replaced. A
-  field or path match counts one, and so does each pattern match.
 - `plainObjects: true` builds the output from ordinary objects instead of
   null-prototype ones, so `util.inspect` doesn't print
   `[Object: null prototype]`. A `__proto__` key is still kept as an own

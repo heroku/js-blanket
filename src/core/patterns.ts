@@ -228,13 +228,7 @@ export const HOME_PATH_PATTERNS: readonly RegExp[] = Object.freeze([
 ]);
 
 export { createNameValueRule } from './text-rules/name-value.js';
-export type {
-  NameValueForm,
-  NameValueRuleOptions,
-} from './text-rules/name-value.js';
+export type { NameValueRuleOptions } from './text-rules/name-value.js';
 export { URL_RULE } from './text-rules/url.js';
 export { createKnownValuesRule } from './text-rules/known-values.js';
-export type {
-  KnownValueVariant,
-  KnownValuesRuleOptions,
-} from './text-rules/known-values.js';
+export type { KnownValuesRuleOptions } from './text-rules/known-values.js';

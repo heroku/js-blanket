@@ -2,6 +2,7 @@ import { ErrorConverter, type ErrorScrub } from './errors.js';
 import { HOME_PATH_PATTERNS } from './patterns.js';
 import { deepClone, newObject, setOwn } from './clone.js';
 import { scrubWithin } from './scrub-text.js';
+import { isSensitiveName } from './sensitive-names.js';
 import { URL_RULE } from './text-rules/url.js';
 import type {
   PatternResult,
@@ -98,9 +99,9 @@ export class Scrubber {
   /** Each string field in lower case, or undefined for a RegExp or function. */
   private loweredFields: (string | undefined)[];
   /**
-   * Verdicts by key, kept when no field is a function, since a string or
-   * RegExp test gives the same answer each time. Undefined otherwise, so a
-   * function is still called for each key.
+   * Verdicts by key, kept when every field gives the same answer each time:
+   * a string, a RegExp or `isSensitiveName`. Undefined when any other
+   * function is a field, so that function is still called for each key.
    */
   private fieldVerdicts: Map<string, boolean> | undefined;
   /** Scrubbed text: the replacement, optionally as the value of `name=`. */
@@ -138,7 +139,6 @@ export class Scrubber {
       errors: config.errors ?? false,
       maxErrorDepth: config.maxErrorDepth ?? 8,
       fetchObjects: config.fetchObjects ?? false,
-      count: config.count ?? false,
       plainObjects: config.plainObjects ?? false,
     };
 
@@ -147,7 +147,9 @@ export class Scrubber {
     this.loweredFields = this.config.fields.map((field) =>
       typeof field === 'string' ? field.toLowerCase() : undefined
     );
-    this.fieldVerdicts = this.config.fields.some((f) => typeof f === 'function')
+    this.fieldVerdicts = this.config.fields.some(
+      (f) => typeof f === 'function' && f !== isSensitiveName
+    )
       ? undefined
       : new Map();
     this.markers = new RegExp(
@@ -241,15 +243,12 @@ export class Scrubber {
       }
     }
 
-    const result: ScrubResult<T> = {
+    return {
       data: scrubbed,
       scrubbed: allPaths.length > 0,
       scrubbedPaths: allPaths,
+      count,
     };
-    if (this.config.count) {
-      result.count = count;
-    }
-    return result;
   }
 
   /**

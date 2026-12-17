@@ -256,15 +256,6 @@ export interface ScrubConfig {
   fetchObjects?: boolean | undefined;
 
   /**
-   * Report how many values were replaced, in `ScrubResult.count`. A field or
-   * path match counts one, and so does each pattern match. A match that is
-   * already scrubbed text isn't replaced and doesn't count.
-   *
-   * @default false
-   */
-  count?: boolean | undefined;
-
-  /**
    * Build the output from ordinary objects instead of null-prototype ones, so
    * `util.inspect` and `console.log` don't print `[Object: null prototype]`.
    * A `__proto__` key is still kept as an own property, so the output can't
@@ -324,9 +315,11 @@ export interface ScrubResult<T> {
   scrubbedPaths: string[];
 
   /**
-   * How many values were replaced. Present only with the `count` option.
+   * How many values were replaced. A field or path match counts one, and so
+   * does each pattern match. A match that is already scrubbed text isn't
+   * replaced and doesn't count.
    */
-  count?: number;
+  count: number;
 }
 
 /** Options for `Scrubber.scrubText`. */

@@ -56,7 +56,7 @@ function toObject(
   return result;
 }
 
-export interface ErrorConverterOptions {
+interface ErrorConverterOptions {
   /** Whether to convert Errors (the `errors` option). */
   errors: boolean;
   /** Whether to summarize fetch objects (the `fetchObjects` option). */

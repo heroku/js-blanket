@@ -327,20 +327,32 @@ describe('createKnownValuesRule', () => {
     ).toBe(0);
   });
 
-  it('matches in any case with caseInsensitive', () => {
-    expect(scrubWith(['MySecret'], { minLength: 4 }, 'mysecret').count).toBe(0);
+  it('matches in any case by default, and only as given with caseInsensitive: false', () => {
+    expect(
+      scrubWith(['MySecret'], { minLength: 4 }, 'mysecret MYSECRET')
+    ).toEqual({ text: '[SCRUBBED] [SCRUBBED]', count: 2 });
     expect(
       scrubWith(
         ['MySecret'],
-        { minLength: 4, caseInsensitive: true },
-        'mysecret MYSECRET'
+        { minLength: 4, caseInsensitive: false },
+        'mysecret MySecret'
       )
-    ).toEqual({ text: '[SCRUBBED] [SCRUBBED]', count: 2 });
+    ).toEqual({ text: 'mysecret [SCRUBBED]', count: 1 });
   });
 
-  it('skips empty values and, by default, short ones', () => {
+  it('replaces the whole text holding a short value by default', () => {
     expect(
-      scrubWith(['', 'abc', 'abcdefgh'], { minLength: 8 }, 'abc abcdefgh')
+      scrubWith(['abc', 'abcdefgh'], { minLength: 8 }, 'ABC abcdefgh')
+    ).toEqual({ text: '[SCRUBBED]', count: 1 });
+  });
+
+  it('skips empty values and, with onShort: skip, short ones', () => {
+    expect(
+      scrubWith(
+        ['', 'abc', 'abcdefgh'],
+        { minLength: 8, onShort: 'skip' },
+        'abc abcdefgh'
+      )
     ).toEqual({
       text: 'abc [SCRUBBED]',
       count: 1,

@@ -8,7 +8,6 @@ import {
 import { isSensitiveName } from '../presets.js';
 import { Scrubber } from '../scrubber.js';
 import type { TextRule } from '../types.js';
-import type { NameValueForm } from './name-value.js';
 
 /*
  * Every fake credential is built from pieces so the source never holds a
@@ -567,51 +566,12 @@ describe('createNameValueRule with CREDENTIAL_PATTERNS and URL_RULE', () => {
     });
 
     it.each([
-      ['env-line', 'API_KEY=abc def', 'API_KEY=[SCRUBBED]'],
-      ['colon-line', 'api_key: abc def', 'api_key: [SCRUBBED]'],
-      ['quoted', '{"api_key":"abc def"}', '{"api_key":"[SCRUBBED]"}'],
-      ['inline', 'x api_key=abc def', 'x api_key=[SCRUBBED] def'],
-    ] as const)('finds only the %s form when asked: %s', (form, text, out) => {
-      const only = new Scrubber({
-        patterns: [createNameValueRule({ forms: [form] })],
-      });
-      expect(only.scrubText(text).text).toBe(out);
-    });
-
-    it('leaves out the forms not asked for', () => {
-      const prose = new Scrubber({
-        patterns: [createNameValueRule({ forms: ['quoted', 'inline'] })],
-      });
-      expect(prose.scrubText('Token: expired, run heroku login').text).toBe(
-        'Token: expired, run heroku login'
-      );
-      expect(scrub('Token: expired, run heroku login').text).toBe(
-        `Token: ${R}`
-      );
-    });
-
-    it('applies the forms in its own order, whatever order they are given in', () => {
-      const text = 'API_KEY="abc" def';
-      const given = new Scrubber({
-        patterns: [createNameValueRule({ forms: ['quoted', 'env-line'] })],
-      });
-      const listed = new Scrubber({
-        patterns: [createNameValueRule({ forms: ['env-line', 'quoted'] })],
-      });
-      expect(given.scrubText(text)).toEqual(listed.scrubText(text));
-    });
-
-    it('finds nothing with forms: []', () => {
-      const none = new Scrubber({
-        patterns: [createNameValueRule({ forms: [] })],
-      });
-      expect(none.scrubText('API_KEY=abc\ntoken=x').scrubbed).toBe(false);
-    });
-
-    it('throws a RangeError for an unknown form', () => {
-      expect(() =>
-        createNameValueRule({ forms: ['yaml' as NameValueForm] })
-      ).toThrow(new RangeError('Unknown name/value form: yaml'));
+      ['an env line', 'API_KEY=abc def', `API_KEY=${R}`],
+      ['a colon line', 'api_key: abc def', `api_key: ${R}`],
+      ['a quoted value', '{"api_key":"abc def"}', `{"api_key":"${R}"}`],
+      ['an inline pair', 'x api_key=abc def', `x api_key=${R} def`],
+    ] as const)('finds %s: %s', (_form, text, out) => {
+      expect(scrub(text).text).toBe(out);
     });
 
     it('works when the name test scrubs text with the same rule', () => {

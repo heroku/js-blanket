@@ -7,6 +7,7 @@ import { CREDENTIAL_PATTERNS, PII_PATTERNS, URL_RULE } from './patterns.js';
 import { HEROKU_FIELDS } from './presets.js';
 import { SCRUB_MARGIN } from './scrub-text.js';
 import { Scrubber } from './scrubber.js';
+import { isSensitiveName } from './sensitive-names.js';
 import type { TextRule } from './types.js';
 
 const hrkuToken = ['HRKU', 'AAbbCC11-dd22_EE33ffGG44hh55II66jj77KK88'].join(
@@ -15,11 +16,11 @@ const hrkuToken = ['HRKU', 'AAbbCC11-dd22_EE33ffGG44hh55II66jj77KK88'].join(
 const ghToken = ['ghp', 'A'.repeat(36)].join('_');
 
 describe('count', () => {
-  it('is absent unless asked for', () => {
+  it('is reported with no option', () => {
     const result = new Scrubber({ fields: ['password'] }).scrub({
       password: 'x',
     });
-    expect('count' in result).toBe(false);
+    expect(result.count).toBe(1);
   });
 
   it('counts field, path and pattern replacements', () => {
@@ -27,7 +28,6 @@ describe('count', () => {
       fields: ['password'],
       paths: ['user.email', 'items[0]'],
       patterns: CREDENTIAL_PATTERNS,
-      count: true,
     });
     const result = scrubber.scrub({
       password: 'x',
@@ -50,7 +50,6 @@ describe('count', () => {
     const scrubber = new Scrubber({
       errors: true,
       paths: ['b.err'],
-      count: true,
     });
     const result = scrubber.scrub({ a: { err }, b: { err } });
     expect(result.count).toBe(3); // two in a.err.message, and b.err
@@ -63,7 +62,6 @@ describe('count', () => {
     const result = new Scrubber({
       errors: true,
       paths: ['e.extra'],
-      count: true,
     }).scrub({ e });
     expect(result.data.e.extra).toBe('[SCRUBBED]');
     expect(result.count).toBe(1);
@@ -73,7 +71,7 @@ describe('count', () => {
   it('counts a shared Error each time it appears', () => {
     const err = new Error('in /Users/jane/a');
     err.stack = 'Error';
-    const result = new Scrubber({ errors: true, count: true }).scrub({
+    const result = new Scrubber({ errors: true }).scrub({
       a: err,
       b: err,
     });
@@ -83,7 +81,6 @@ describe('count', () => {
   it('does not count text that was already scrubbed', () => {
     const scrubber = new Scrubber({
       patterns: CREDENTIAL_PATTERNS,
-      count: true,
     });
     const once = scrubber.scrub('Cookie: sid=abc; csrf=def');
     expect(once.data).toBe('Cookie: [SCRUBBED]');
@@ -103,7 +100,6 @@ describe('count', () => {
   it('still replaces a value that holds a secret after scrubbed text', () => {
     const scrubber = new Scrubber({
       patterns: CREDENTIAL_PATTERNS,
-      count: true,
     });
     const result = scrubber.scrub('Cookie: [SCRUBBED]; sid=s3cr3tvalue');
     expect(result.data).toBe('Cookie: [SCRUBBED]');
@@ -114,7 +110,6 @@ describe('count', () => {
     const scrubber = new Scrubber({
       patterns: CREDENTIAL_PATTERNS,
       replacement: '***',
-      count: true,
     });
     expect(scrubber.scrub('Cookie: sid=***; csrf=***').count).toBe(0);
     expect(scrubber.scrub('Cookie: sid=***; csrf=x').count).toBe(1);
@@ -214,6 +209,21 @@ describe('function field matchers', () => {
     expect(seen).toEqual(['atm_pin', 'pin_count']);
   });
 
+  it('calls the function for each key every time, even when a key repeats', () => {
+    const seen: string[] = [];
+    const scrubber = new Scrubber({
+      fields: [
+        (key) => {
+          seen.push(key);
+          return key === 'atm_pin';
+        },
+      ],
+    });
+    scrubber.scrub({ atm_pin: '1', note: 'a' });
+    scrubber.scrub([{ atm_pin: '2' }, { atm_pin: '3' }]);
+    expect(seen).toEqual(['atm_pin', 'note', 'atm_pin', 'atm_pin']);
+  });
+
   it('applies to the keys of Errors with errors on', () => {
     const err = Object.assign(new Error('x'), { atm_pin: '1234' });
     const { data } = new Scrubber({
@@ -242,7 +252,6 @@ describe('text rules', () => {
     };
     const scrubber = new Scrubber({
       patterns: [/secret/g, first, pin],
-      count: true,
     });
     const result = scrubber.scrub({ note: 'secret PIN 1234' });
     expect(result.data.note).toBe('[SCRUBBED] PIN [SCRUBBED]');
@@ -255,7 +264,7 @@ describe('text rules', () => {
     const always: TextRule = {
       apply: (text, replace) => replace(text),
     };
-    const scrubber = new Scrubber({ patterns: [always], count: true });
+    const scrubber = new Scrubber({ patterns: [always] });
     expect(scrubber.scrubText('[SCRUBBED]')).toEqual({
       text: '[SCRUBBED]',
       scrubbed: false,
@@ -537,7 +546,6 @@ describe('re-entrancy', () => {
           return key === 'password';
         },
       ],
-      count: true,
     });
     const shared = { b: 1 };
     const result = scrubber.scrub({ trigger: 1, x: shared, y: shared });
@@ -588,7 +596,6 @@ describe('fetchObjects', () => {
     h.append('set-cookie', 'a=1');
     const { data, scrubbedPaths, count } = new Scrubber({
       fetchObjects: true,
-      count: true,
     }).scrub({
       h,
       request: new Request('https://api.example.com/x?access_token=s3cr3t'),
@@ -619,7 +626,6 @@ describe('fetchObjects', () => {
   it('leaves an empty credential header as it is', () => {
     const { data, count } = new Scrubber({
       fetchObjects: true,
-      count: true,
     }).scrub({ h: new Headers({ authorization: '' }) });
     expect(data).toEqual({ h: { authorization: '' } });
     expect(count).toBe(0);
@@ -630,7 +636,6 @@ describe('fetchObjects', () => {
       fields: HEROKU_FIELDS,
       patterns: [URL_RULE, ...CREDENTIAL_PATTERNS],
       fetchObjects: true,
-      count: true,
     }).scrub({
       request: new Request('https://api.example.com/x?access_token=s3cr3t', {
         headers: { authorization: 'Bearer abc' },
@@ -780,5 +785,26 @@ describe('fetchObjects', () => {
       new URL('https://example.com/')
     );
     expect(data).toBe('https://example.com/');
+  });
+});
+
+describe('field verdicts', () => {
+  it('gives the same answers for more distinct keys than it keeps', () => {
+    const scrubber = new Scrubber({
+      fields: [...HEROKU_FIELDS, isSensitiveName],
+    });
+    const record: Record<string, string> = {};
+    for (let i = 0; i < 10_000; i++) {
+      record[`field_${i}`] = 'kept';
+      record[`secret_${i}`] = 'hidden';
+    }
+    for (let round = 0; round < 2; round++) {
+      const data = scrubber.scrub(record).data as Record<string, string>;
+      expect(data.field_9999).toBe('kept');
+      expect(data.secret_0).toBe('[SCRUBBED]');
+      expect(Object.values(data).filter((v) => v === 'kept')).toHaveLength(
+        10_000
+      );
+    }
   });
 });

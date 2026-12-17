@@ -1,7 +1,6 @@
 // Core exports
 export { Scrubber } from './core/scrubber.js';
 export type {
-  FieldMatcher,
   ScrubConfig,
   ScrubResult,
   ScrubTextOptions,
@@ -23,9 +22,7 @@ export {
   createKnownValuesRule,
 } from './core/patterns.js';
 export type {
-  KnownValueVariant,
   KnownValuesRuleOptions,
-  NameValueForm,
   NameValueRuleOptions,
 } from './core/patterns.js';
 

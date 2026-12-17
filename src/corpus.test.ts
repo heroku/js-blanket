@@ -188,6 +188,7 @@ describe('shared corpus', () => {
           data: text,
           scrubbed: false,
           scrubbedPaths: [],
+          count: 0,
         });
       });
     }

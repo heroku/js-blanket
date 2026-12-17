@@ -1,5 +1,5 @@
 import { Scrubber } from '../../core/scrubber.js';
-import { ScrubConfig } from '../../core/types.js';
+import type { ScrubConfig } from '../../core/types.js';
 
 /**
  * Create a generic redactor for use with any logging library

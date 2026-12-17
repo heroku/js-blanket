@@ -16,13 +16,14 @@ export interface KnownValuesRuleOptions {
   /**
    * What to do with a value shorter than `minLength`:
    *
-   * - `'skip'` (default): ignore it;
-   * - `'drop'`: replace the whole text when the value appears in it, so a
-   *   short secret can't get through;
+   * - `'drop'` (default): replace the whole text when the value appears in
+   *   it, so a short secret can't get through;
+   * - `'skip'`: ignore it, for values that aren't all secret, such as config
+   *   var values;
    * - `'throw'`: throw a RangeError when the rule is built.
    */
   onShort?: 'skip' | 'drop' | 'throw' | undefined;
-  /** Match the values in any case (default: false). */
+  /** Match the values in any case (default: true). */
   caseInsensitive?: boolean | undefined;
   /**
    * Other ways each value is matched as written, besides as it is (default:
@@ -81,8 +82,11 @@ const VARIANTS: ReadonlySet<string> = new Set<KnownValueVariant>([
  *
  * @example
  * ```typescript
+ * // Config vars hold short values such as `2` that aren't secret, so skip
+ * // short values rather than replace any text that holds one.
  * const rule = createKnownValuesRule([token, ...Object.values(configVars)], {
  *   minLength: 8,
+ *   onShort: 'skip',
  * });
  * new Scrubber({ patterns: [rule, ...CREDENTIAL_PATTERNS] });
  * ```
@@ -95,8 +99,8 @@ export function createKnownValuesRule(
     throw new TypeError('createKnownValuesRule needs options with minLength');
   }
   const { minLength } = options;
-  const onShort = options.onShort ?? 'skip';
-  const caseInsensitive = options.caseInsensitive ?? false;
+  const onShort = options.onShort ?? 'drop';
+  const caseInsensitive = options.caseInsensitive ?? true;
   const variants = options.variants ?? DEFAULT_VARIANTS;
   if (!Number.isInteger(minLength) || minLength < 1) {
     throw new RangeError('minLength must be a positive integer');
