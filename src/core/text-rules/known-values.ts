@@ -1,5 +1,3 @@
-import { escapeRegExp } from '../escape-regexp.js';
-import { SCRUB_MARGIN } from '../scrub-margin.js';
 import type { TextRule } from '../types.js';
 
 /** One of the ways createKnownValuesRule matches a value as written. */
@@ -45,14 +43,17 @@ export interface KnownValuesRuleOptions {
   variants?: readonly KnownValueVariant[] | undefined;
 }
 
-/** The most values one rule takes; more makes the scan too slow. */
-const MAX_VALUES = 1000;
-
 const DEFAULT_VARIANTS: readonly KnownValueVariant[] = Object.freeze([
   'json',
   'inspect',
   'url',
   'newlines',
+]);
+
+const VARIANTS: ReadonlySet<string> = new Set<KnownValueVariant>([
+  ...DEFAULT_VARIANTS,
+  'hex',
+  'base64',
 ]);
 
 function toHex(value: string): string {
@@ -172,7 +173,8 @@ function variantsOf(
         }
         break;
       default:
-        throw new RangeError(`Unknown value variant: ${String(variant)}`);
+        // createKnownValuesRule checks the variants first.
+        break;
     }
   }
   return out;
@@ -180,8 +182,8 @@ function variantsOf(
 
 /**
  * How a case-insensitive RegExp compares a character (the spec's
- * Canonicalize, without the `u` flag), so a bucket key matches the
- * characters that the candidate RegExp finds.
+ * Canonicalize, without the `u` flag), so strings compared by it match
+ * as one case-insensitive RegExp of them would.
  */
 function canonicalize(ch: string): string {
   const upper = ch.toUpperCase();
@@ -199,61 +201,161 @@ function escapeClassChar(ch: string): string {
   return /[\\\]^-]/.test(ch) ? `\\${ch}` : ch;
 }
 
+/** The most strings compared one by one at a position (see below). */
+const GROUP_SIZE = 16;
+
+/**
+ * Strings that share the characters before `depth`: whether one ends there,
+ * and the rest either compared one by one (`rest`, longest first) or split
+ * by the next character (`next`).
+ */
+interface Group {
+  ends: boolean;
+  rest?: string[];
+  next?: Map<string, Group>;
+}
+
+/** Finds strings in text (see createMatcher). */
+interface Matcher {
+  /** The first string in `text`, as written there. */
+  find(text: string): string | undefined;
+  /** `text` with each string replaced by what `replace` returns for it. */
+  replaceAll(text: string, replace: (secret: string) => string): string;
+}
+
 /**
  * Find `strings` in text, leftmost first and, at one position, longest
- * first, as one alternation of them all would. One alternation of thousands
- * of strings takes V8 before version 13 (Node 20 and 22) tens of seconds to
- * compile, so the strings are grouped by their first character: one RegExp
- * finds where a string could start, and the group's RegExp is tried there.
+ * first, as one alternation of them all would. That RegExp could be too
+ * large to compile, and V8 before version 13 (Node 20 and 22) takes seconds
+ * to compile one of a few hundred strings that start the same, such as
+ * `postgres://` URLs, when it runs a second time. So no RegExp holds them:
+ * they're split by character, one after another, until at most GROUP_SIZE
+ * share a start, and those few are compared one by one.
  */
 function createMatcher(
   strings: Iterable<string>,
   caseInsensitive: boolean
-): (text: string, replace: (secret: string) => string) => string {
+): Matcher {
   const key = caseInsensitive ? canonicalize : (ch: string): string => ch;
-  const groups = new Map<string, string[]>();
-  for (const string of strings) {
-    const first = key(string.charAt(0));
-    const group = groups.get(first);
-    if (group) {
-      group.push(string);
-    } else {
-      groups.set(first, [string]);
+  // With caseInsensitive, the strings are compared as `key` writes them.
+  const all = [
+    ...new Set(
+      caseInsensitive
+        ? Array.from(strings, (string) => {
+            let keyed = '';
+            for (let i = 0; i < string.length; i++) {
+              keyed += canonicalize(string.charAt(i));
+            }
+            return keyed;
+          })
+        : strings
+    ),
+  ];
+  const startsWith = caseInsensitive
+    ? (text: string, at: number, string: string, from: number): boolean => {
+        if (at + string.length > text.length) {
+          return false;
+        }
+        for (let i = from; i < string.length; i++) {
+          if (canonicalize(text.charAt(at + i)) !== string.charAt(i)) {
+            return false;
+          }
+        }
+        return true;
+      }
+    : (text: string, at: number, string: string): boolean =>
+        text.startsWith(string, at);
+
+  const root: Group = { ends: false };
+  // Built with a list rather than by recursion: strings can share thousands
+  // of characters.
+  const pending: [Group, string[], number][] = [[root, all, 0]];
+  for (let item = pending.pop(); item; item = pending.pop()) {
+    const [group, members, depth] = item;
+    const longer = members.filter((string) => string.length > depth);
+    group.ends = longer.length < members.length;
+    if (longer.length <= GROUP_SIZE) {
+      if (longer.length > 0) {
+        group.rest = longer.sort((a, b) => b.length - a.length);
+      }
+      continue;
     }
-  }
-  const flags = caseInsensitive ? 'i' : '';
-  const starts = new RegExp(
-    `[${[...groups.keys()].map(escapeClassChar).join('')}]`,
-    `g${flags}`
-  );
-  const matchers = new Map<string, RegExp>();
-  for (const [first, group] of groups) {
-    group.sort((a, b) => b.length - a.length);
-    matchers.set(
-      first,
-      new RegExp(group.map(escapeRegExp).join('|'), `y${flags}`)
-    );
+    const byChar = new Map<string, string[]>();
+    for (const string of longer) {
+      const ch = string.charAt(depth);
+      const same = byChar.get(ch);
+      if (same) {
+        same.push(string);
+      } else {
+        byChar.set(ch, [string]);
+      }
+    }
+    group.next = new Map();
+    for (const [ch, same] of byChar) {
+      const child: Group = { ends: false };
+      group.next.set(ch, child);
+      pending.push([child, same, depth + 1]);
+    }
   }
 
-  return (text, replace) => {
-    let out = '';
-    let copied = 0;
-    starts.lastIndex = 0;
-    for (let at = starts.exec(text); at; at = starts.exec(text)) {
-      const matcher = matchers.get(key(at[0]));
-      if (matcher) {
-        matcher.lastIndex = at.index;
-        const found = matcher.exec(text);
-        if (found) {
-          out += text.slice(copied, at.index) + replace(found[0]);
-          copied = at.index + found[0].length;
+  /** The length of the longest string at `at` in `text`, or 0. */
+  const matchAt = (text: string, at: number): number => {
+    let found = 0;
+    let depth = 0;
+    for (let group: Group | undefined = root; group; depth++) {
+      if (group.ends) {
+        found = depth;
+      }
+      if (group.rest) {
+        // Each string here is longer than any that ends above.
+        for (const string of group.rest) {
+          if (startsWith(text, at, string, depth)) {
+            return string.length;
+          }
+        }
+        return found;
+      }
+      group = group.next?.get(key(text.charAt(at + depth)));
+    }
+    return found;
+  };
+
+  const firsts = new Set(all.map((string) => string.charAt(0)));
+  const starts = new RegExp(
+    `[${[...firsts].map(escapeClassChar).join('')}]`,
+    caseInsensitive ? 'gi' : 'g'
+  );
+
+  return {
+    find(text) {
+      starts.lastIndex = 0;
+      for (let at = starts.exec(text); at; at = starts.exec(text)) {
+        const length = matchAt(text, at.index);
+        if (length > 0) {
+          return text.slice(at.index, at.index + length);
+        }
+        starts.lastIndex = at.index + 1;
+      }
+      return undefined;
+    },
+    replaceAll(text, replace) {
+      let out = '';
+      let copied = 0;
+      starts.lastIndex = 0;
+      for (let at = starts.exec(text); at; at = starts.exec(text)) {
+        const length = matchAt(text, at.index);
+        if (length > 0) {
+          out +=
+            text.slice(copied, at.index) +
+            replace(text.slice(at.index, at.index + length));
+          copied = at.index + length;
           starts.lastIndex = copied;
-          continue;
+        } else {
+          starts.lastIndex = at.index + 1;
         }
       }
-      starts.lastIndex = at.index + 1;
-    }
-    return copied === 0 ? text : out + text.slice(copied);
+      return copied === 0 ? text : out + text.slice(copied);
+    },
   };
 }
 
@@ -267,11 +369,16 @@ function createMatcher(
  * contains another is replaced whole. Put the rule before other patterns,
  * which could replace part of a value and keep the rest from matching.
  *
+ * A value of any length is matched. scrubText with `maxLength` replaces one
+ * that crosses the cut whole only if it's at most 16,384 characters as
+ * matched (as it is or in one of its variants); a longer one there can be
+ * kept in part. Building the rule takes time and memory in proportion to the
+ * values and their variants; scanning takes about as long for 50,000 values
+ * as for 10.
+ *
  * Throws a TypeError if `values` isn't iterable or holds a non-string, and a
- * RangeError for a bad `minLength`, an unknown variant, a short value with
- * `onShort: 'throw'`, more than 1,000 values, or a value longer than 16,384
- * characters as matched (as it is or in one of its variants), past which
- * scrubText's `maxLength` couldn't promise to replace it whole.
+ * RangeError for a bad `minLength`, an unknown variant, or a short value with
+ * `onShort: 'throw'`.
  *
  * @example
  * ```typescript
@@ -298,19 +405,20 @@ export function createKnownValuesRule(
   if (!['skip', 'drop', 'throw'].includes(onShort)) {
     throw new RangeError(`Unknown onShort: ${String(onShort)}`);
   }
+  for (const variant of variants) {
+    if (!VARIANTS.has(variant)) {
+      throw new RangeError(`Unknown value variant: ${String(variant)}`);
+    }
+  }
   if (values == null || typeof values[Symbol.iterator] !== 'function') {
     throw new TypeError('values must be an iterable of strings');
   }
 
   const long = new Set<string>();
   const short = new Set<string>();
-  let total = 0;
   for (const value of values) {
     if (typeof value !== 'string') {
       throw new TypeError('values must be an iterable of strings');
-    }
-    if (++total > MAX_VALUES) {
-      throw new RangeError(`At most ${MAX_VALUES} values are allowed`);
     }
     if (value.length === 0) {
       continue;
@@ -329,22 +437,14 @@ export function createKnownValuesRule(
   const strings = new Set<string>();
   for (const value of long) {
     for (const variant of variantsOf(value, variants)) {
-      if (variant.length > SCRUB_MARGIN) {
-        throw new RangeError(
-          `A value is longer than ${SCRUB_MARGIN} characters as matched (${variant.length})`
-        );
-      }
       strings.add(variant);
     }
   }
-  const replaceAll = strings.size
+  const matcher = strings.size
     ? createMatcher(strings, caseInsensitive)
     : undefined;
-  const shortPattern = short.size
-    ? new RegExp(
-        [...short].map(escapeRegExp).join('|'),
-        caseInsensitive ? 'i' : ''
-      )
+  const shortMatcher = short.size
+    ? createMatcher(short, caseInsensitive)
     : undefined;
 
   return Object.freeze({
@@ -353,11 +453,11 @@ export function createKnownValuesRule(
       // The whole text is replaced by the replacement for the short value.
       // Passing the whole text to `replace` would keep text such as
       // `ab12=[SCRUBBED]`, which looks already scrubbed.
-      const found = shortPattern?.exec(text);
-      if (found) {
-        return replace(found[0]);
+      const found = shortMatcher?.find(text);
+      if (found !== undefined) {
+        return replace(found);
       }
-      return replaceAll ? replaceAll(text, replace) : text;
+      return matcher ? matcher.replaceAll(text, replace) : text;
     },
   });
 }

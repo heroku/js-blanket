@@ -167,24 +167,49 @@ describe('createKnownValuesRule', () => {
     ).toBe(0);
   });
 
-  it('throws a RangeError for a value whose base64 is longer than 16,384 characters', () => {
-    expect(() =>
-      createKnownValuesRule(['x'.repeat(12_288)], {
-        minLength: 8,
-        variants: ['base64'],
-      })
-    ).not.toThrow();
-    expect(() =>
-      createKnownValuesRule(['x'.repeat(12_289)], {
-        minLength: 8,
-        variants: ['base64'],
-      })
-    ).toThrow(RangeError);
+  it('replaces a value whose base64 is longer than 16,384 characters', () => {
+    const long = 'x'.repeat(12_289);
+    const encoded = Buffer.from(long).toString('base64');
+    expect(
+      scrubWith(
+        [long],
+        { minLength: 8, variants: ['base64'] },
+        `a ${encoded} b`
+      )
+    ).toEqual({ text: 'a [SCRUBBED] b', count: 1 });
+  });
+
+  it('still replaces the other values when one is very long', () => {
+    const token = ['HRKU', 'a'.repeat(40)].join('-');
+    const pem = `-----BEGIN CERTIFICATE-----\n${'A'.repeat(20_000)}\n-----END CERTIFICATE-----`;
+    const hex = Buffer.from(pem).toString('hex');
+    expect(
+      scrubWith(
+        [token, pem],
+        { minLength: 8, variants: ['hex', 'base64'] },
+        `token ${token} cert ${hex} pem ${pem}`
+      )
+    ).toEqual({
+      text: 'token [SCRUBBED] cert [SCRUBBED] pem [SCRUBBED]',
+      count: 3,
+    });
   });
 
   it('throws a RangeError for an unknown variant', () => {
     expect(() =>
       createKnownValuesRule(['s3cr3t-value'], {
+        minLength: 8,
+        variants: ['base32' as KnownValueVariant],
+      })
+    ).toThrow(new RangeError('Unknown value variant: base32'));
+  });
+
+  it.each([
+    ['no values', []],
+    ['only short values', ['abc']],
+  ])('throws a RangeError for an unknown variant with %s', (_label, values) => {
+    expect(() =>
+      createKnownValuesRule(values, {
         minLength: 8,
         variants: ['base32' as KnownValueVariant],
       })
@@ -216,25 +241,27 @@ describe('createKnownValuesRule', () => {
     ).toEqual({ text: 'GET /x?p=[SCRUBBED]&q=1', count: 1 });
   });
 
-  it('takes a value of 16,384 characters as matched, and no longer', () => {
+  it('replaces a value of 16,384 characters whole where scrubText cuts it', () => {
     const fits = 'v'.repeat(16_384);
-    expect(scrubWith([fits], { minLength: 8 }, `x ${fits} y`).text).toBe(
+    const scrubber = new Scrubber({
+      patterns: [createKnownValuesRule([fits], { minLength: 8 })],
+    });
+    expect(scrubber.scrubText(`x ${fits} y`, { maxLength: 100 }).text).toBe(
       'x [SCRUBBED] y'
     );
-    expect(() => createKnownValuesRule([`${fits}v`], { minLength: 8 })).toThrow(
-      RangeError
-    );
+  });
+
+  it('replaces a value longer than 16,384 characters', () => {
+    const long = 'v'.repeat(40_000);
     // Its url form is longer than the value.
-    expect(() =>
-      createKnownValuesRule([' '.repeat(5462)], { minLength: 8 })
-    ).toThrow(
-      new RangeError(
-        'A value is longer than 16384 characters as matched (16386)'
+    const spaces = ' '.repeat(5462);
+    expect(
+      scrubWith(
+        [long, `${spaces}!`],
+        { minLength: 8 },
+        `x ${long} y ${encodeURIComponent(spaces)}! z`
       )
-    );
-    expect(() =>
-      createKnownValuesRule([' '.repeat(5462)], { minLength: 8, variants: [] })
-    ).not.toThrow();
+    ).toEqual({ text: 'x [SCRUBBED] y [SCRUBBED] z', count: 2 });
   });
 
   it('takes options set to undefined as the defaults', () => {
@@ -383,12 +410,54 @@ describe('createKnownValuesRule', () => {
     expect(Object.isFrozen(rule)).toBe(true);
   });
 
-  it('takes 1,000 values and no more', () => {
-    const values = Array.from({ length: 1000 }, (_, i) => `value-${i}-padding`);
-    expect(() => createKnownValuesRule(values, { minLength: 8 })).not.toThrow();
-    expect(() =>
-      createKnownValuesRule([...values, 'one-more-value'], { minLength: 8 })
-    ).toThrow(RangeError);
+  it('takes more than 1,000 values', () => {
+    const values = Array.from({ length: 5000 }, (_, i) => `value-${i}-padding`);
+    expect(
+      scrubWith(
+        values,
+        { minLength: 8 },
+        'a value-4999-padding b value-0-padding'
+      )
+    ).toEqual({ text: 'a [SCRUBBED] b [SCRUBBED]', count: 2 });
+  });
+
+  describe('with many values that start the same', () => {
+    // More than fit in one RegExp, so they're split by character.
+    const values = Array.from({ length: 40 }, (_, i) => `shared-prefix-${i}`);
+
+    it('replaces the longest value at a position', () => {
+      expect(
+        scrubWith(values, { minLength: 8 }, 'shared-prefix-15 shared-prefix-1x')
+      ).toEqual({ text: '[SCRUBBED] [SCRUBBED]x', count: 2 });
+    });
+
+    it('replaces a value that ends where longer ones go on', () => {
+      expect(
+        scrubWith(
+          values,
+          { minLength: 8 },
+          'shared-prefix-3. shared-prefix-39 shared-prefix-'
+        )
+      ).toEqual({ text: '[SCRUBBED]. [SCRUBBED] shared-prefix-', count: 2 });
+    });
+
+    it('matches them in any case with caseInsensitive', () => {
+      expect(
+        scrubWith(
+          values,
+          { minLength: 8, caseInsensitive: true },
+          'SHARED-PREFIX-21 Shared-Prefix-7'
+        )
+      ).toEqual({ text: '[SCRUBBED] [SCRUBBED]', count: 2 });
+    });
+
+    it('takes values that share thousands of characters', () => {
+      const prefix = 'p'.repeat(20_000);
+      const long = Array.from({ length: 20 }, (_, i) => `${prefix}${i}-end`);
+      expect(
+        scrubWith(long, { minLength: 8 }, `a ${prefix}13-end b ${prefix}x`).text
+      ).toBe(`a [SCRUBBED] b ${prefix}x`);
+    });
   });
 
   it.each([
@@ -447,6 +516,43 @@ describe('createKnownValuesRule', () => {
     );
     expect(Date.now() - started).toBeLessThan(2_000);
   }, 60_000);
+
+  // One RegExp of a few hundred strings that start the same took Node 20 and
+  // 22 about 10 seconds to compile, on the second scan that reached it.
+  it('scans twice in under 500 ms with 1,000 values that start the same', () => {
+    const urls = Array.from(
+      { length: 1000 },
+      (_, i) =>
+        `postgres://u${i}:${(i * 2654435761).toString(36)}@db.example.com/d`
+    );
+    const scrubber = new Scrubber({
+      patterns: [createKnownValuesRule(urls, { minLength: 8 })],
+    });
+    for (const _ of [1, 2, 3]) {
+      const started = Date.now();
+      expect(scrubber.scrubText(`ping postgres://nope ${urls[999]}`).text).toBe(
+        'ping postgres://nope [SCRUBBED]'
+      );
+      expect(Date.now() - started).toBeLessThan(500);
+    }
+  });
+
+  it('scans twice in under 500 ms with 20,000 short values to drop', () => {
+    const short = Array.from({ length: 20_000 }, (_, i) =>
+      `ab${(i * 7919).toString(36)}`.slice(0, 7)
+    );
+    const scrubber = new Scrubber({
+      patterns: [
+        createKnownValuesRule(short, { minLength: 8, onShort: 'drop' }),
+      ],
+    });
+    for (const _ of [1, 2, 3]) {
+      const started = Date.now();
+      expect(scrubber.scrubText('abzz ping').text).toBe('abzz ping');
+      expect(Date.now() - started).toBeLessThan(500);
+    }
+    expect(scrubber.scrubText(`x ${short[19_999]} y`).text).toBe('[SCRUBBED]');
+  });
 
   it('scans 1 MB for 1,000 values in under 2 seconds', () => {
     const rule = createKnownValuesRule(VALUES, {

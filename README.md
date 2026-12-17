@@ -472,9 +472,11 @@ const scrubber = new Scrubber({
 replaced all over the text. A shorter value is skipped; with `onShort: 'drop'`,
 text that contains one is replaced whole instead, and with `onShort: 'throw'`
 building the rule throws. `caseInsensitive: true` matches in any case. A rule
-takes up to 1,000 values, and building it throws a `RangeError` if any value, in
-any of its forms, is longer than 16,384 characters, the most `scrubText` scans
-past a `maxLength` cut.
+takes any number of values, of any length: scanning takes about as long for
+50,000 values as for 10, and building the rule takes time and memory in
+proportion to them. `scrubText` with `maxLength` replaces a value that crosses
+the cut whole only if it's at most 16,384 characters in the form found, the most
+it scans past the cut; a longer one there can be kept in part.
 
 ### Other Options
 
