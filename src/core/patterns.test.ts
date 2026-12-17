@@ -271,6 +271,38 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(scrub('BASIC dXNlcjpwYXNzd29yZA==')).to.equal('BASIC [SCRUBBED]');
     });
 
+    it('scrubs a whole Bearer value with characters outside RFC 6750', () => {
+      expect(
+        scrub('authorization failed: Bearer abc:def-secret!value')
+      ).to.equal('authorization failed: Bearer [SCRUBBED]');
+      expect(scrub('sent Bearer HRKU-abc!def,ghi to the API')).to.equal(
+        'sent Bearer [SCRUBBED] to the API'
+      );
+    });
+
+    it('keeps punctuation after a Bearer value', () => {
+      for (const [text, expected] of [
+        ['rejected Bearer abc123def456.', 'rejected Bearer [SCRUBBED].'],
+        ['(sent Bearer abc123def456)', '(sent Bearer [SCRUBBED])'],
+        ['Bearer abc123def456, then', 'Bearer [SCRUBBED], then'],
+        ['tried Bearer abc:def-secret!', 'tried Bearer [SCRUBBED]!'],
+      ] as const) {
+        expect(scrub(text)).to.equal(expected);
+      }
+    });
+
+    it('stops a Bearer value at a backslash, so a JSON-escaped quote is kept', () => {
+      expect(scrub('{"error":"rejected \\"Bearer abc123def456\\""}')).to.equal(
+        '{"error":"rejected \\"Bearer [SCRUBBED]\\""}'
+      );
+    });
+
+    it('leaves a Bearer value that is already scrubbed alone', () => {
+      expect(scrub('sent Bearer [SCRUBBED]!')).to.equal(
+        'sent Bearer [SCRUBBED]!'
+      );
+    });
+
     it('leaves short and all-lowercase values alone', () => {
       for (const text of [
         'sent Bearer abc123',
@@ -292,6 +324,9 @@ describe('CREDENTIAL_PATTERNS', () => {
         'BASIC AUTHENTICATION FAILED',
         'BEARER AUTHENTICATION REQUIRED',
         'Bearer AUTHENTICATION',
+        'Bearer AUTHENTICATION, or',
+        'the bearer authentication.',
+        'Bearer authentication failed: retry',
       ]) {
         expect(scrub(text)).to.equal(text);
       }
@@ -647,6 +682,9 @@ describe('CREDENTIAL_PATTERNS', () => {
       `Basic ${'a'.repeat(200_000)}`,
       `x://${':'.repeat(200_000)}`,
       'Bearer '.repeat(30_000),
+      `Bearer ${':'.repeat(200_000)}`,
+      `Bearer a${'.'.repeat(200_000)}`,
+      `Bearer ${'aB'.repeat(100_000)}`,
       'authorization: '.repeat(15_000),
       `authorization: Digest ${'"a'.repeat(100_000)}`,
       `authorization: "${'\\'.repeat(200_000)}`,

@@ -165,9 +165,11 @@ is kept.
 
 `CREDENTIAL_PATTERNS` matches a standalone `Bearer`/`Basic` value only when it
 looks like a credential, so prose like "Basic size dynos" or "BEARER
-AUTHENTICATION REQUIRED" is left alone. Legacy UUID-format Heroku tokens look
-like any other ID, so redact those by exact value with `createKnownValuesRule`
-(see [Known Values](#known-values)).
+AUTHENTICATION REQUIRED" is left alone. A standalone `Bearer` value runs to the
+next whitespace, quote or backslash, leaving out punctuation at its end, so a
+token with unusual characters is replaced whole. Legacy UUID-format Heroku
+tokens look like any other ID, so redact those by exact value with
+`createKnownValuesRule` (see [Known Values](#known-values)).
 
 For error messages and other text sent to telemetry, use
 `[...CREDENTIAL_PATTERNS, ...PII_PATTERNS, ...HOME_PATH_PATTERNS]`. Put

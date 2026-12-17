@@ -131,10 +131,13 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   /(?<=\bcookie["']?\s{0,8}=\s{0,8})(?:\[[A-Z]{1,32}\]|(?=[^\s"'[&]))(?:;[ \t]{1,8}|[^\s"&]){0,16384}/gi,
   /(?<=\b(?:x-api-key|heroku-two-factor-code)["']?\s{0,8}[:=]\s{0,8})(?![\s"'])(?:"[^"\r\n]{0,16384}"|[^\r\n"'()[\]<>{}&]){1,16384}/gi,
 
-  // Standalone Bearer values. The two lookaheads skip values that are all
-  // lowercase or all uppercase letters after the first character, which are
-  // words rather than credentials.
-  /(?<=\b(?:[Bb]earer|BEARER)\s{1,8})(?=[\w.~+/=-][a-z]{0,16384}[A-Z\d_.~+/=-])(?=[\w.~+/=-][A-Z]{0,16384}[a-z\d_.~+/=-])[\w.~+/=-]{8,16384}/g,
+  // Standalone Bearer values, up to the next whitespace, quote, backslash or
+  // `<` `>`, so a token with characters outside RFC 6750's set is replaced
+  // whole. The value doesn't end in punctuation such as `.` `,` or `)`, so
+  // the end of a sentence is kept. The two lookaheads skip values that are
+  // all lowercase or all uppercase letters after the first character, not
+  // counting trailing punctuation, which are words rather than credentials.
+  /(?<=\b(?:[Bb]earer|BEARER)\s{1,8})(?!\[)(?=[^\s"'\\<>][a-z]{0,16384}(?:[^\s"'\\<>a-z.,;:!?)\]}]|[.,;:!?)\]}]{1,16384}[^\s"'\\<>.,;:!?)\]}]))(?=[^\s"'\\<>][A-Z]{0,16384}(?:[^\s"'\\<>A-Z.,;:!?)\]}]|[.,;:!?)\]}]{1,16384}[^\s"'\\<>.,;:!?)\]}]))[^\s"'\\<>]{7,16383}[^\s"'\\<>.,;:!?)\]}]/g,
 
   // Standalone Basic values (base64 of user:password).
   /(?<=\b(?:[Bb]asic|BASIC)\s{1,8})(?=[A-Za-z\d+/][a-z]{0,16384}[A-Z\d+/=])(?=[A-Za-z\d+/][A-Z]{0,16384}[a-z\d+/=])[A-Za-z\d+/]{8,16384}={0,2}/g,
