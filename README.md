@@ -325,15 +325,18 @@ A name is sensitive when:
 - a word is `key` after another word (`stripe_key`, `secret_key`, `ssh_key`),
   except a key that isn't a secret: `public_key`, `cache_key`, `primary_key`,
   `sort_key`, `partition_key`, `idempotency_key`. A bare `key` isn't sensitive;
-- a one-word name ends in one (`PGPASSWORD`, `authtoken`, `clientsecret`);
-- the last word is `auth`, `cookie`, `dsn`, `pass`, `pwd`, `salt` or `session`
-  (`DB_PASS`, `SENTRY_DSN`, `Set-Cookie`), or one of those is followed by a word
-  for what holds its value: `value`, `header`, `jar`, `data`, `raw` or `string`
+- a one-word name ends in one (`PGPASSWORD`, `authtoken`, `clientsecret`), or is
+  a run-together secret word such as `apikey`, `authkey` or `secretkey`;
+- the last word is `auth`, `cookie`, `dsn`, `pass`, `pwd`, `salt`, `session` or
+  a session cookie's name (`sessionid`, `JSESSIONID`, `PHPSESSID`) (`DB_PASS`,
+  `SENTRY_DSN`, `Set-Cookie`), or one of those is followed by a word for what
+  holds its value: `value`, `header`, `jar`, `data`, `raw` or `string`
   (`cookie_value`, `setCookieHeader`, `session_data`). A bare `PWD`, the shell's
   working directory, isn't sensitive;
 - it has a pair such as `connection string`, `config vars`, `session id`,
-  `second factor`, `auth code` or `payment method`, or a plural one such as
-  `payment methods` or `connection strings`;
+  `second factor`, `auth code`, `code verifier`, `oauth verifier` or
+  `payment method`, or a plural one such as `payment methods` or
+  `connection strings`;
 - it ends in `url`, `uri`, `urls` or `uris`, and an earlier word, or two words
   run together, contains a service whose URLs carry credentials (AMQP,
   ClickHouse, database, Elasticsearch, Memcache, Mongo, MySQL, OpenSearch,
@@ -355,12 +358,12 @@ get the two together.
 each query, fragment or form parameter whose name `isSensitiveName` says is
 sensitive, or that is a credential in a query string, and the username of a URL
 with no password. The query-string names are `code` on its own or after `auth`,
-`device`, `otp` and the like (an OAuth code), `code_verifier`, `sid`,
-`JSESSIONID`, `ticket`, `sig` and a bare `key` (as in `?key=`); `statusCode`,
-`code_challenge` and `state` are kept. The rest of the URL is kept as written;
-it isn't parsed or re-encoded, so `[SCRUBBED]` doesn't become `%5BSCRUBBED%5D`.
-Names are percent-decoded before they're checked, so `user%5Bpassword%5D=`
-counts as `user[password]=`. Put it first, before `createNameValueRule()` and
+`device`, `otp` and the like (an OAuth code), a bare `verifier`, `sid`,
+`ticket`, `sig` and a bare `key` (as in `?key=`); `statusCode`, `code_challenge`
+and `state` are kept. The rest of the URL is kept as written; it isn't parsed or
+re-encoded, so `[SCRUBBED]` doesn't become `%5BSCRUBBED%5D`. Names are
+percent-decoded before they're checked, so `user%5Bpassword%5D=` counts as
+`user[password]=`. Put it first, before `createNameValueRule()` and
 `CREDENTIAL_PATTERNS` (which replaces a password in a URL and tokens anywhere in
 it), so each URL is read whole:
 

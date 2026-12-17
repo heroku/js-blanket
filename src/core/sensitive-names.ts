@@ -9,6 +9,7 @@ const ANY_WORD = new Set([
   'APIKEY',
   'ASSERTION',
   'AUTHCODE',
+  'AUTHKEY',
   'AUTHHEADER',
   'AUTHORIZATION',
   'BEARER',
@@ -108,17 +109,19 @@ const SENSITIVE_ENDINGS = [
 
 /**
  * Words that make a name sensitive only as its last word, or followed by one
- * of HOLDERS: `DB_PASS`, `SENTRY_DSN` and `cookie_value` are sensitive,
- * `PASS_THROUGH` and `SESSION_TIMEOUT` aren't. A bare `PWD` or `PW` isn't,
- * since `PWD` is the shell's working directory.
+ * of HOLDERS: `DB_PASS`, `SENTRY_DSN`, `cookie_value` and a `JSESSIONID`
+ * cookie are sensitive, `PASS_THROUGH` and `SESSION_TIMEOUT` aren't. A bare
+ * `PWD` or `PW` isn't, since `PWD` is the shell's working directory.
  */
 const LAST_WORD = new Set([
   'AUTH',
   'COOKIE',
   'COOKIES',
   'DSN',
+  'JSESSIONID',
   'OAUTH',
   'PASS',
+  'PHPSESSID',
   'PW',
   'PWD',
   'SALT',
@@ -144,13 +147,16 @@ const HOLDERS = new Set([
 /**
  * Two words that together make a name sensitive, unless a qualifier follows:
  * `connection_string`, `config_vars`, `session_id`, `heroku-two-factor-code`,
- * `payment_methods`.
+ * `payment_methods`, and a PKCE or OAuth 1.0 verifier (`code_verifier`,
+ * `oauth_verifier`). A bare `verifier` is a sensitive name only in a query
+ * string (isSensitiveQueryName), since elsewhere it often names an algorithm.
  */
 const PAIRS = new Set([
   'AUTH CODE',
   'AUTH CODES',
   'AUTH HEADER',
   'AUTH HEADERS',
+  'CODE VERIFIER',
   'CONFIG VARS',
   'CONNECTION STRING',
   'CONNECTION STRINGS',
@@ -158,6 +164,7 @@ const PAIRS = new Set([
   'FACTOR CODES',
   'OAUTH CODE',
   'OAUTH CODES',
+  'OAUTH VERIFIER',
   'PAYMENT METHOD',
   'PAYMENT METHODS',
   'SECOND FACTOR',
@@ -336,18 +343,10 @@ function areSensitiveWords(words: readonly string[]): boolean {
 
 /**
  * Words that make a query or form parameter sensitive as its last word, on
- * top of `isSensitiveName`: session cookies passed in a URL (`sid`,
- * `JSESSIONID`), signatures (`sig`), tickets and PKCE verifiers.
+ * top of `isSensitiveName`: a session ID passed in a URL (`sid`), signatures
+ * (`sig`), tickets and verifiers.
  */
-const QUERY_LAST_WORD = new Set([
-  'JSESSIONID',
-  'PHPSESSID',
-  'SESSIONID',
-  'SID',
-  'SIG',
-  'TICKET',
-  'VERIFIER',
-]);
+const QUERY_LAST_WORD = new Set(['SID', 'SIG', 'TICKET', 'VERIFIER']);
 
 /** Words before `code` that make it a one-time or authorization code. */
 const CODE_KINDS = new Set([
@@ -374,8 +373,8 @@ const CODE_KINDS = new Set([
  * Whether a query or form parameter name looks like it holds a credential:
  * `isSensitiveName`, plus a bare `key` (an API key, as in `?key=`), `code` on
  * its own or after a word such as `auth`, `device` or `otp` (an OAuth
- * authorization code), `code_verifier`, `sid`,
- * `JSESSIONID`, `ticket` and `sig`. `statusCode`, `code_challenge`, `state`
+ * authorization code), a bare `verifier`, `sid`, `ticket` and `sig`.
+ * `statusCode`, `code_challenge`, `state`
  * and `max_tokens` aren't.
  *
  * URL_RULE's test for parameter names.

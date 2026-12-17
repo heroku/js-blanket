@@ -39,8 +39,8 @@ function decodeName(name: string): string {
  * - the value of each query, fragment or form parameter whose name
  *   `isSensitiveName` says is sensitive, or that is a credential in a query
  *   string: `code` on its own or after a word such as `auth`, `device` or
- *   `otp` (an OAuth authorization code), `code_verifier`, `sid`,
- *   `JSESSIONID`, `ticket` or `sig`. So `?access_token=…`, `#id_token=…`,
+ *   `otp` (an OAuth authorization code), a bare `verifier`, `sid`,
+ *   `ticket` or `sig`. So `?access_token=…`, `#id_token=…`,
  *   `&code=…`, `&X-Amz-Signature=…`, `user%5Bpassword%5D=…` and a form body
  *   `password=…&user=…` are replaced, while `?page=2`, `&state=…`,
  *   `&statusCode=…` and `&code_challenge=…` are kept;

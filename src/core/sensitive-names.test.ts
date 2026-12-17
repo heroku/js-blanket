@@ -139,6 +139,16 @@ describe('isSensitiveName', () => {
     'resource_url',
     'attach_url',
     'sso_url',
+    // Session cookies and verifiers, as a field or header as well as in a URL
+    'JSESSIONID',
+    'jsessionid',
+    'PHPSESSID',
+    'code_verifier',
+    'codeVerifier',
+    'oauth_verifier',
+    'authkey',
+    'auth_key',
+    'AuthKey',
   ])('%j is sensitive', (name) => {
     expect(isSensitiveName(name)).toBe(true);
   });
@@ -204,6 +214,10 @@ describe('isSensitiveName', () => {
     'tokenizer',
     'secretary',
     'cookie_secure',
+    'verifier',
+    'email_verifier',
+    'code_verifier_length',
+    'authkey_id',
     // Ordinary names
     'PWD',
     'pw',
