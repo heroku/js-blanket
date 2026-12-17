@@ -1,5 +1,5 @@
 import { isSensitiveQueryName } from '../sensitive-names.js';
-import { pemStart } from '../pem.js';
+import { replaceBeforePem } from '../pem.js';
 import type { TextRule } from '../types.js';
 
 /**
@@ -84,13 +84,7 @@ export const URL_RULE: TextRule = Object.freeze({
           // A PEM key is left to CREDENTIAL_PATTERNS, which needs its BEGIN
           // line to find the body.
           const start = offset + name.length + 1;
-          const pem = pemStart(whole, start, start + value.length);
-          if (pem === -1) {
-            return `${name}=${replace(value)}`;
-          }
-          return pem === start
-            ? pair
-            : `${name}=${replace(value.slice(0, pem - start))}${value.slice(pem - start)}`;
+          return `${name}=${replaceBeforePem(whole, start, start + value.length, replace)}`;
         }
       )
       .replace(USERNAME, replace);

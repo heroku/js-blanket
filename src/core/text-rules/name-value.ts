@@ -1,5 +1,5 @@
 import { isSensitiveName } from '../sensitive-names.js';
-import { pemStart } from '../pem.js';
+import { replaceBeforePem } from '../pem.js';
 import type { TextRule } from '../types.js';
 
 /** How a value is read after its name. */
@@ -130,18 +130,9 @@ function replaceValue(
   if (AUTH_SCHEME.test(text) && AUTH_SCHEME.lastIndex < value.end) {
     start = AUTH_SCHEME.lastIndex;
   }
-  const scheme = text.slice(value.start, start);
-  const pem = pemStart(text, start, value.end);
-  if (pem === -1) {
-    return scheme + replace(text.slice(start, value.end));
-  }
-  const before = text.slice(start, pem);
-  const secret = before.replace(/[\s"']+$/, '');
   return (
-    scheme +
-    (secret ? replace(secret) : '') +
-    before.slice(secret.length) +
-    text.slice(pem, value.end)
+    text.slice(value.start, start) +
+    replaceBeforePem(text, start, value.end, replace)
   );
 }
 

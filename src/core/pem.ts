@@ -32,3 +32,28 @@ export function pemStart(text: string, start: number, end: number): number {
   }
   return -1;
 }
+
+/**
+ * `replace(text[start, end))`, except that a PEM private key in it, from its
+ * BEGIN line on, is kept for CREDENTIAL_PATTERNS to replace, with the
+ * whitespace and quotes before it. The BEGIN line is looked for in the text,
+ * since it can run past the end of an unquoted value.
+ */
+export function replaceBeforePem(
+  text: string,
+  start: number,
+  end: number,
+  replace: (secret: string) => string
+): string {
+  const pem = pemStart(text, start, end);
+  if (pem === -1) {
+    return replace(text.slice(start, end));
+  }
+  const before = text.slice(start, pem);
+  const secret = before.replace(/[\s"']+$/, '');
+  return (
+    (secret ? replace(secret) : '') +
+    before.slice(secret.length) +
+    text.slice(pem, end)
+  );
+}

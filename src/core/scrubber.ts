@@ -1,8 +1,7 @@
-import { escapeRegExp } from './escape-regexp.js';
 import { ErrorConverter, type ErrorScrub } from './errors.js';
 import { HOME_PATH_PATTERNS } from './patterns.js';
-import { ownKeys, read, UNREADABLE } from './safe-read.js';
-import { SCRUB_MARGIN } from './scrub-margin.js';
+import { deepClone, newObject, setOwn } from './clone.js';
+import { scrubWithin } from './scrub-text.js';
 import { URL_RULE } from './text-rules/url.js';
 import type {
   PatternResult,
@@ -15,6 +14,9 @@ import type {
 
 /** What a fetch object's URL is always scrubbed with (`fetchObjects`). */
 const URL_PATTERNS = [URL_RULE];
+
+/** How many keys' field verdicts a Scrubber keeps. */
+const MAX_FIELD_VERDICTS = 4096;
 
 /** What one scrub call tracks, so a Scrubber can be used re-entrantly. */
 interface ScrubState {
@@ -93,6 +95,14 @@ type ResolvedConfig = {
 export class Scrubber {
   private config: ResolvedConfig;
   private pathSet: Set<string>;
+  /** Each string field in lower case, or undefined for a RegExp or function. */
+  private loweredFields: (string | undefined)[];
+  /**
+   * Verdicts by key, kept when no field is a function, since a string or
+   * RegExp test gives the same answer each time. Undefined otherwise, so a
+   * function is still called for each key.
+   */
+  private fieldVerdicts: Map<string, boolean> | undefined;
   /** Scrubbed text: the replacement, optionally as the value of `name=`. */
   private markers: RegExp;
 
@@ -134,8 +144,14 @@ export class Scrubber {
 
     // Pre-compute path set for O(1) lookups
     this.pathSet = new Set(this.config.paths);
+    this.loweredFields = this.config.fields.map((field) =>
+      typeof field === 'string' ? field.toLowerCase() : undefined
+    );
+    this.fieldVerdicts = this.config.fields.some((f) => typeof f === 'function')
+      ? undefined
+      : new Map();
     this.markers = new RegExp(
-      `(?:[\\w.-]{1,64}=)?${escapeRegExp(this.config.replacement)}`,
+      `(?:[\\w.-]{1,64}=)?${this.config.replacement.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
       'g'
     );
   }
@@ -195,7 +211,11 @@ export class Scrubber {
       (this.config.errors || this.config.fetchObjects) && this.config.recursive
         ? this.convertErrors(obj, errorScrubs)
         : obj;
-    const cloned = this.deepClone(input);
+    const cloned = deepClone(
+      input,
+      this.config.maxDepth,
+      this.config.plainObjects
+    );
 
     const scrubbed = this.scrubObject(cloned, '', state, 0);
 
@@ -259,60 +279,13 @@ export class Scrubber {
       throw new RangeError('maxLength must be a non-negative integer');
     }
 
-    const truncate = (scrubbed: string, keep: number): string => {
-      const kept = scrubbed.slice(
-        0,
-        safeEnd(scrubbed, outsideReplacement(scrubbed, keep, replacement))
-      );
-      return (
-        kept +
-        (typeof truncatedMarker === 'function'
-          ? truncatedMarker(Math.max(0, text.length - kept.length))
-          : truncatedMarker)
-      );
-    };
-    const cut = (scrubbed: string, keep: number): string =>
-      scrubbed.length <= keep ? scrubbed : truncate(scrubbed, keep);
-
-    // A credential that crosses the end of the scanned text no longer matches
-    // its pattern, and would be kept partly in the clear. So more is scanned
-    // than is kept, by more than the longest credential the patterns match.
-    let end = Math.min(text.length, maxLength + SCRUB_MARGIN);
-    let result = this.applyPatterns(text.slice(0, safeEnd(text, end)));
-    // Scrubbing shortened the text so much that less than half of maxLength
-    // would be kept: scan a longer window. A smaller shortfall is kept short,
-    // since scanning again costs twice the first scan.
-    if (
-      end < text.length &&
-      result.text.length - SCRUB_MARGIN - result.growth < maxLength / 2
-    ) {
-      end = Math.min(text.length, 2 * (maxLength + SCRUB_MARGIN));
-      result = this.applyPatterns(text.slice(0, safeEnd(text, end)));
-    }
-
-    // All of the text was scanned, so any cut is safe.
-    if (end >= text.length) {
-      return {
-        text: cut(result.text, maxLength),
-        scrubbed: result.count > 0,
-        count: result.count,
-      };
-    }
-
-    // Otherwise only a credential cut at the window's end can be left
-    // unscrubbed. It starts at most SCRUB_MARGIN before that end, and
-    // replacements inside it can make it at most `growth` longer, so it lies
-    // within the last SCRUB_MARGIN + growth of the scrubbed text, which is
-    // dropped.
-    const keep = Math.max(
-      0,
-      Math.min(maxLength, result.text.length - SCRUB_MARGIN - result.growth)
+    return scrubWithin(
+      text,
+      maxLength,
+      truncatedMarker,
+      replacement,
+      (window) => this.applyPatterns(window)
     );
-    return {
-      text: truncate(result.text, keep),
-      scrubbed: result.count > 0,
-      count: result.count,
-    };
   }
 
   private scrubObject(
@@ -364,7 +337,7 @@ export class Scrubber {
     // Handle objects - by default a null-prototype object (F2: prevent
     // prototype pollution); with plainObjects, an ordinary one, with a
     // `__proto__` key still kept as an own property.
-    const result = this.newObject();
+    const result = newObject(this.config.plainObjects);
     for (const [key, value] of Object.entries(obj)) {
       const keyPath = path ? `${path}.${key}` : key;
 
@@ -463,10 +436,6 @@ export class Scrubber {
     return /^[\s;,]*$/.test(match.replace(this.markers, ''));
   }
 
-  private newObject(): Record<string, unknown> {
-    return this.config.plainObjects ? {} : Object.create(null);
-  }
-
   /**
    * Replace each Error in the value with a plain object that keeps its text
    * (the `errors` option), with the username in home-directory paths
@@ -501,166 +470,33 @@ export class Scrubber {
    * Check if a field name matches any configured sensitive field patterns
    */
   private isSensitiveField(key: string): boolean {
-    return this.config.fields.some((field) => {
+    const cached = this.fieldVerdicts?.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const lower = key.toLowerCase();
+    const verdict = this.config.fields.some((field, index) => {
+      const lowered = this.loweredFields[index];
+      if (lowered !== undefined) {
+        return lower.includes(lowered);
+      }
       if (typeof field === 'function') {
         return field(key);
       }
-      if (field instanceof RegExp) {
-        // A RegExp with the g or y flag resumes from lastIndex, so reset it
-        // or the next key may be tested from the middle.
-        field.lastIndex = 0;
-        return field.test(key);
-      }
-      return key.toLowerCase().includes(field.toLowerCase());
+      // A RegExp with the g or y flag resumes from lastIndex, so reset it
+      // or the next key may be tested from the middle.
+      const regexp = field as RegExp;
+      regexp.lastIndex = 0;
+      return regexp.test(key);
     });
-  }
-
-  /**
-   * Check if a value has a toJSON method (F7: prevent code execution)
-   */
-  private hasToJSON(value: unknown): boolean {
-    if (value === null || typeof value !== 'object') {
-      return false;
+    if (this.fieldVerdicts) {
+      if (this.fieldVerdicts.size >= MAX_FIELD_VERDICTS) {
+        this.fieldVerdicts.clear();
+      }
+      this.fieldVerdicts.set(key, verdict);
     }
-    return (
-      'toJSON' in value &&
-      typeof (value as Record<string, unknown>).toJSON === 'function'
-    );
+    return verdict;
   }
-
-  /**
-   * Whether to copy the value with manualClone instead of JSON: when, within
-   * maxDepth, it has a toJSON method (F7), a getter that throws, or a loop, or
-   * when it shares its parts so much that writing it out in full would pass
-   * MAX_EXPANDED_VALUES. manualClone keeps shared parts shared, and
-   * scrubObject then marks each repeat `[Circular Reference]`, as it does a
-   * loop. Each object is counted once for each depth it's found at, so this
-   * doesn't grow with the sharing.
-   */
-  private needsManualClone(obj: unknown): boolean {
-    const { maxDepth } = this.config;
-    // By object, then by depth: scrubObject truncates past maxDepth, so the
-    // same object counts for less the deeper it's found.
-    const sizes = new Map<object, Map<number, number>>();
-    const ancestors = new Set<object>();
-    const size = (value: unknown, depth: number): number => {
-      if (value === null || typeof value !== 'object' || depth > maxDepth) {
-        return 1;
-      }
-      if (ancestors.has(value) || this.hasToJSON(value)) {
-        return Infinity;
-      }
-      const known = sizes.get(value)?.get(depth);
-      if (known !== undefined) {
-        return known;
-      }
-      ancestors.add(value);
-      let total = 1;
-      for (const item of Object.values(value)) {
-        total += size(item, depth + 1);
-        if (total > MAX_EXPANDED_VALUES) {
-          break;
-        }
-      }
-      ancestors.delete(value);
-      let byDepth = sizes.get(value);
-      if (!byDepth) {
-        byDepth = new Map();
-        sizes.set(value, byDepth);
-      }
-      byDepth.set(depth, total);
-      return total;
-    };
-    try {
-      return size(obj, 0) > MAX_EXPANDED_VALUES;
-    } catch {
-      // A getter threw. The manual clone reads each property safely.
-      return true;
-    }
-  }
-
-  /**
-   * Manual clone without JSON.stringify (F7: safe for objects with toJSON)
-   */
-  private manualClone<T>(obj: T): T {
-    const seen = new WeakMap();
-
-    const clone = (value: any): any => {
-      if (value === null || typeof value !== 'object') {
-        return value;
-      }
-
-      if (seen.has(value)) {
-        return seen.get(value);
-      }
-
-      if (Array.isArray(value)) {
-        const arr: any[] = [];
-        seen.set(value, arr);
-        for (let i = 0; i < value.length; i++) {
-          if (i in value) {
-            arr[i] = clone(read(value, i));
-          }
-        }
-        return arr;
-      }
-
-      // A property whose getter throws is left out.
-      const obj = this.newObject(); // F2: prevent prototype pollution
-      seen.set(value, obj);
-      for (const key of ownKeys(value)) {
-        const item = read(value, key, UNREADABLE);
-        if (item !== UNREADABLE) {
-          setOwn(obj, key, clone(item));
-        }
-      }
-      return obj;
-    };
-
-    return clone(obj);
-  }
-
-  private deepClone<T>(obj: T): T {
-    if (this.needsManualClone(obj)) {
-      return this.manualClone(obj);
-    }
-
-    try {
-      // Fast path for JSON-serializable objects
-      return JSON.parse(JSON.stringify(obj));
-    } catch {
-      // Fallback for objects with circular references
-      return this.manualClone(obj);
-    }
-  }
-}
-
-/**
- * Where to cut scrubbed text at `end` without splitting a replacement, which
- * would hide that a value was replaced there: before any replacement that
- * crosses `end`.
- */
-function outsideReplacement(
-  text: string,
-  end: number,
-  replacement: string
-): number {
-  let cut = end;
-  let start = text.lastIndexOf(replacement, cut - 1);
-  while (cut > 0 && start !== -1 && start + replacement.length > cut) {
-    cut = start;
-    start = cut > 0 ? text.lastIndexOf(replacement, cut - 1) : -1;
-  }
-  return cut;
-}
-
-/** Where to cut text at `end` without splitting a surrogate pair. */
-function safeEnd(text: string, end: number): number {
-  if (end <= 0 || end >= text.length) {
-    return end;
-  }
-  const code = text.charCodeAt(end - 1);
-  return code >= 0xd800 && code <= 0xdbff ? end - 1 : end;
 }
 
 /**
@@ -673,26 +509,3 @@ function isRegExp(pattern: RegExp | TextRule): pattern is RegExp {
     Object.prototype.toString.call(pattern) === '[object RegExp]'
   );
 }
-
-/**
- * Set an own property. Assigning `__proto__` on an ordinary object would set
- * its prototype instead, so that key is defined.
- */
-function setOwn(obj: Record<string, unknown>, key: string, value: unknown) {
-  if (key === '__proto__') {
-    Object.defineProperty(obj, key, {
-      configurable: true,
-      enumerable: true,
-      value,
-      writable: true,
-    });
-  } else {
-    obj[key] = value;
-  }
-}
-
-/**
- * How many values a value can have, written out in full, before it's copied
- * with its shared parts kept shared.
- */
-const MAX_EXPANDED_VALUES = 100_000;

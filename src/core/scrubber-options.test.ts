@@ -5,7 +5,7 @@ import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { CREDENTIAL_PATTERNS, PII_PATTERNS, URL_RULE } from './patterns.js';
 import { HEROKU_FIELDS } from './presets.js';
-import { SCRUB_MARGIN } from './scrub-margin.js';
+import { SCRUB_MARGIN } from './scrub-text.js';
 import { Scrubber } from './scrubber.js';
 import type { TextRule } from './types.js';
 

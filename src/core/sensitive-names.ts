@@ -287,7 +287,31 @@ export function isSensitiveName(name: string): boolean {
   if (typeof name !== 'string') {
     return false;
   }
-  return areSensitiveWords(nameWords(name));
+  return remember(verdicts, name, () => areSensitiveWords(nameWords(name)));
+}
+
+/**
+ * Names are few and repeat (`status`, `request_id`), and splitting one costs
+ * more than looking it up, so verdicts are kept. The cache is emptied when it
+ * fills, which bounds the memory a stream of distinct names can hold.
+ */
+const MAX_REMEMBERED = 1024;
+const verdicts = new Map<string, boolean>();
+
+function remember(
+  cache: Map<string, boolean>,
+  name: string,
+  compute: () => boolean
+): boolean {
+  let verdict = cache.get(name);
+  if (verdict === undefined) {
+    verdict = compute();
+    if (cache.size >= MAX_REMEMBERED) {
+      cache.clear();
+    }
+    cache.set(name, verdict);
+  }
+  return verdict;
 }
 
 /** Whether a name, already split by `nameWords`, is sensitive. */
@@ -386,7 +410,12 @@ export function isSensitiveQueryName(name: string): boolean {
   if (typeof name !== 'string') {
     return false;
   }
-  const words = nameWords(name);
+  return remember(queryVerdicts, name, () => isQueryNameWords(nameWords(name)));
+}
+
+const queryVerdicts = new Map<string, boolean>();
+
+function isQueryNameWords(words: readonly string[]): boolean {
   if (areSensitiveWords(words)) {
     return true;
   }
