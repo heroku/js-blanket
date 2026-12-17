@@ -441,6 +441,22 @@ describe('createKnownValuesRule', () => {
       ).toEqual({ text: '[SCRUBBED]. [SCRUBBED] shared-prefix-', count: 2 });
     });
 
+    it('leaves text that differs from them partway', () => {
+      for (const caseInsensitive of [false, true]) {
+        expect(
+          scrubWith(
+            values,
+            { minLength: 8, caseInsensitive },
+            'sharXd-prefix-12 shared-prefiX-12'
+          ).text
+        ).toBe(
+          caseInsensitive
+            ? 'sharXd-prefix-12 [SCRUBBED]'
+            : 'sharXd-prefix-12 shared-prefiX-12'
+        );
+      }
+    });
+
     it('matches them in any case with caseInsensitive', () => {
       expect(
         scrubWith(

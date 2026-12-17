@@ -206,12 +206,14 @@ const GROUP_SIZE = 16;
 
 /**
  * Strings that share the characters before `depth`: whether one ends there,
- * and the rest either compared one by one (`rest`, longest first) or split
+ * and the rest either compared one by one (`rest`, longest first), or all
+ * sharing the next characters (`shared`, then the group after them), or split
  * by the next character (`next`).
  */
 interface Group {
   ends: boolean;
   rest?: string[];
+  shared?: { text: string; then: Group };
   next?: Map<string, Group>;
 }
 
@@ -280,6 +282,23 @@ function createMatcher(
       }
       continue;
     }
+    const first = longer[0] ?? '';
+    let common = 0;
+    while (
+      depth + common < first.length &&
+      longer.every(
+        (string) =>
+          string.charAt(depth + common) === first.charAt(depth + common)
+      )
+    ) {
+      common++;
+    }
+    if (common > 0) {
+      const then: Group = { ends: false };
+      group.shared = { text: first.slice(depth, depth + common), then };
+      pending.push([then, longer, depth + common]);
+      continue;
+    }
     const byChar = new Map<string, string[]>();
     for (const string of longer) {
       const ch = string.charAt(depth);
@@ -302,7 +321,8 @@ function createMatcher(
   const matchAt = (text: string, at: number): number => {
     let found = 0;
     let depth = 0;
-    for (let group: Group | undefined = root; group; depth++) {
+    let group: Group | undefined = root;
+    while (group) {
       if (group.ends) {
         found = depth;
       }
@@ -315,7 +335,16 @@ function createMatcher(
         }
         return found;
       }
-      group = group.next?.get(key(text.charAt(at + depth)));
+      if (group.shared) {
+        if (!startsWith(text, at + depth, group.shared.text, 0)) {
+          return found;
+        }
+        depth += group.shared.text.length;
+        group = group.shared.then;
+      } else {
+        group = group.next?.get(key(text.charAt(at + depth)));
+        depth++;
+      }
     }
     return found;
   };
