@@ -20,9 +20,11 @@ export {
   URL_RULE,
   createNameValueRule,
   createKnownValuesRule,
+  createLocalPathRule,
 } from './core/patterns.js';
 export type {
   KnownValuesRuleOptions,
+  LocalPathRuleOptions,
   NameValueRuleOptions,
 } from './core/patterns.js';
 

@@ -11,6 +11,7 @@ import {
   URL_RULE,
   createNameValueRule,
   createKnownValuesRule,
+  createLocalPathRule,
   isSensitiveName,
 } from './index.js';
 import * as api from './index.js';
@@ -46,6 +47,13 @@ describe('js-blanket', () => {
     expect(
       scrubber.scrubText('API_TOKEN=abc\nsaw known-value for a@b.co').text
     ).to.equal('API_TOKEN=[SCRUBBED]\nsaw [SCRUBBED] for [SCRUBBED]');
+  });
+
+  it('exports the local path rule', () => {
+    const scrubber = new Scrubber({
+      patterns: [createLocalPathRule({ homedir: '/srv/jane' })],
+    });
+    expect(scrubber.scrubText('open /srv/jane/x').text).to.equal('open ~/x');
   });
 
   it('creates and uses Scrubber instances for field-based scrubbing', () => {

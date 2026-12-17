@@ -242,3 +242,5 @@ export type { NameValueRuleOptions } from './text-rules/name-value.js';
 export { URL_RULE } from './text-rules/url.js';
 export { createKnownValuesRule } from './text-rules/known-values.js';
 export type { KnownValuesRuleOptions } from './text-rules/known-values.js';
+export { createLocalPathRule } from './text-rules/local-paths.js';
+export type { LocalPathRuleOptions } from './text-rules/local-paths.js';

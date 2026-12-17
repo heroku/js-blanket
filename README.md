@@ -173,9 +173,11 @@ tokens look like any other ID, so redact those by exact value with
 `createKnownValuesRule` (see [Known Values](#known-values)).
 
 For error messages and other text sent to telemetry, use
-`[...CREDENTIAL_PATTERNS, ...PII_PATTERNS, ...HOME_PATH_PATTERNS]`. Put
-`CREDENTIAL_PATTERNS` first: patterns run in order, so a credential pattern then
-sees the whole header or token rather than one with part of it already replaced.
+`[...CREDENTIAL_PATTERNS, ...PII_PATTERNS, ...HOME_PATH_PATTERNS]`, or
+`createLocalPathRule()` in place of `HOME_PATH_PATTERNS` to cover more paths
+(see [Local Paths](#local-paths)). Put `CREDENTIAL_PATTERNS` first: patterns run
+in order, so a credential pattern then sees the whole header or token rather
+than one with part of it already replaced.
 
 ### Error Values
 
@@ -499,6 +501,55 @@ as long for 50,000 values as for 10, and building the rule takes time and memory
 in proportion to them. `scrubText` with `maxLength` replaces a value that
 crosses the cut whole only if it's at most 16,384 characters in the form found,
 the most it scans past the cut; a longer one there can be kept in part.
+
+### Local Paths
+
+`createLocalPathRule` builds a text rule for local paths, which usually hold the
+user's name. It replaces the user's home directory, if you give it, with `~`
+wherever it appears; other homes under a standard location with `~`; and UNC
+paths with `<unc>`, whole, since a user's name can sit at any depth.
+
+```typescript
+import os from 'node:os';
+import {
+  CREDENTIAL_PATTERNS,
+  PII_PATTERNS,
+  Scrubber,
+  createLocalPathRule,
+} from '@heroku/js-blanket';
+
+const scrubber = new Scrubber({
+  patterns: [
+    ...CREDENTIAL_PATTERNS,
+    ...PII_PATTERNS,
+    createLocalPathRule({ homedir: os.homedir() }),
+  ],
+});
+scrubber.scrubText('ENOENT: open C:\\Users\\jane doe\\.netrc').text;
+// 'ENOENT: open ~\\.netrc'
+```
+
+- `homedir` is matched as given, with forward slashes, URL-encoded and with
+  doubled backslashes, and only as a whole path segment, so `/home/jane` leaves
+  `/home/janet` alone. It's matched in any case when it's a Windows path; set
+  `caseInsensitive` to choose. A root home (`/`, `C:\`) is ignored.
+- Other homes are `/Users/<name>`, `/home/<name>`, Windows profiles
+  (`C:\Users\<name>`, `C:\Documents and Settings\<name>`, with either slash,
+  doubled backslashes, or in a `file:///` or `\\?\` path), WSL
+  (`/mnt/c/Users/<name>`, `\\wsl$\Ubuntu\home\<name>`), Git Bash
+  (`/c/Users/<name>`) and Cygwin (`/cygdrive/c/Users/<name>`).
+- UNC paths are `\\server\share\...`, `//server/share/...`,
+  `file://server/share/...` and `smb://server/share/...`.
+- A name with spaces is replaced up to the next separator or closing quote; with
+  neither after it, only its first word is. URLs, device paths (`\\.\pipe\x`)
+  and paths outside a home (`/opt/home/x`) are left alone.
+- `replacement` and `uncReplacement` change `~` and `<unc>`. The replacements
+  are counted, and `scrubText` allows for them when it places a cut.
+
+Unlike `HOME_PATH_PATTERNS`, which replaces only the name
+(`/Users/[SCRUBBED]/x`), the rule replaces the home location with it (`~/x`).
+Put it after `CREDENTIAL_PATTERNS` and `PII_PATTERNS`, so a token or an email
+address is replaced whole before a name inside it is.
 
 ### Other Options
 
