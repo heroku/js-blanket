@@ -246,6 +246,7 @@ export class Scrubber {
       throw new TypeError('scrubText expects a string');
     }
     const { maxLength, truncatedMarker = ' [truncated]' } = options;
+    const { replacement } = this.config;
     if (maxLength === undefined) {
       const { text: scrubbed, count } = this.applyPatterns(text);
       return { text: scrubbed, scrubbed: count > 0, count };
@@ -255,7 +256,10 @@ export class Scrubber {
     }
 
     const truncate = (scrubbed: string, keep: number): string => {
-      const kept = scrubbed.slice(0, safeEnd(scrubbed, keep));
+      const kept = scrubbed.slice(
+        0,
+        safeEnd(scrubbed, outsideReplacement(scrubbed, keep, replacement))
+      );
       return (
         kept +
         (typeof truncatedMarker === 'function'
@@ -271,11 +275,12 @@ export class Scrubber {
     // than is kept, by more than the longest credential the patterns match.
     let end = Math.min(text.length, maxLength + SCRUB_MARGIN);
     let result = this.applyPatterns(text.slice(0, safeEnd(text, end)));
-    // Redaction shortened the text so much that too little would be kept:
-    // scan a longer window.
+    // Scrubbing shortened the text so much that less than half of maxLength
+    // would be kept: scan a longer window. A smaller shortfall is kept short,
+    // since scanning again costs twice the first scan.
     if (
       end < text.length &&
-      result.text.length - SCRUB_MARGIN - result.growth < maxLength
+      result.text.length - SCRUB_MARGIN - result.growth < maxLength / 2
     ) {
       end = Math.min(text.length, 2 * (maxLength + SCRUB_MARGIN));
       result = this.applyPatterns(text.slice(0, safeEnd(text, end)));
@@ -620,6 +625,25 @@ export class Scrubber {
       return this.manualClone(obj);
     }
   }
+}
+
+/**
+ * Where to cut scrubbed text at `end` without splitting a replacement, which
+ * would hide that a value was replaced there: before any replacement that
+ * crosses `end`.
+ */
+function outsideReplacement(
+  text: string,
+  end: number,
+  replacement: string
+): number {
+  let cut = end;
+  let start = text.lastIndexOf(replacement, cut - 1);
+  while (cut > 0 && start !== -1 && start + replacement.length > cut) {
+    cut = start;
+    start = cut > 0 ? text.lastIndexOf(replacement, cut - 1) : -1;
+  }
+  return cut;
 }
 
 /** Where to cut text at `end` without splitting a surrogate pair. */

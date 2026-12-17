@@ -358,7 +358,7 @@ describe('scrubText', () => {
     // `sig=x` becomes `sig=[SCRUBBED]`.
     const result = scrubber.scrubText('?sig=x', { maxLength: 6 });
     expect(result).toEqual({
-      text: '?sig=[ [truncated]',
+      text: '?sig= [truncated]',
       scrubbed: true,
       count: 1,
     });
@@ -370,16 +370,70 @@ describe('scrubText', () => {
     });
   });
 
-  it('keeps maxLength characters when replacements shrink and grow the window', () => {
-    // The token shrinks the text by 24 characters and each `a` grows it by 9.
-    // A window that grew more than it shrank is still scanned again, or the
-    // output would come up 24 characters short.
-    const mixed = new Scrubber({ patterns: [/tok_[A-Z]{30}/g, /a/g] });
+  it('keeps a little less than maxLength rather than scan twice', () => {
+    // The token shrinks the text by 24 characters and each `a` grows it by 9,
+    // so 24 characters fewer than maxLength are kept, from one scan.
+    let scanned = 0;
+    const counter: TextRule = {
+      name: 'counter',
+      apply: (text) => {
+        scanned += text.length;
+        return text;
+      },
+    };
+    const mixed = new Scrubber({
+      patterns: [counter, /tok_[A-Z]{30}/g, /a/g],
+    });
     const token = `tok_${'Q'.repeat(30)}`;
     const text = `${token}${'a'.repeat(10)}${'b'.repeat(4 * SCRUB_MARGIN)}`;
     const { text: out } = mixed.scrubText(text, { maxLength: 1000 });
     expect(out).toBe(
-      `${'[SCRUBBED]'.repeat(11)}${'b'.repeat(1000 - 110)} [truncated]`
+      `${'[SCRUBBED]'.repeat(11)}${'b'.repeat(1000 - 24 - 110)} [truncated]`
+    );
+    expect(scanned).toBe(1000 + SCRUB_MARGIN);
+  });
+
+  it('scans a long text with a few credentials once', () => {
+    let scanned = 0;
+    const counted = new Scrubber({
+      patterns: [
+        {
+          name: 'counter',
+          apply: (text) => {
+            scanned += text.length;
+            return text;
+          },
+        },
+        ...CREDENTIAL_PATTERNS,
+      ],
+    });
+    const text = `${ghToken} ${'y'.repeat(10 * SCRUB_MARGIN)}`;
+    const { text: out, count } = counted.scrubText(text, {
+      maxLength: 2 * SCRUB_MARGIN,
+    });
+    expect(count).toBe(1);
+    expect(out).not.toContain('ghp_');
+    expect(scanned).toBe(3 * SCRUB_MARGIN);
+  });
+
+  it('cuts before a replacement that crosses the cut', () => {
+    // The token is 30 characters longer than its replacement, so with the
+    // text scanned only in part, 30 fewer characters than maxLength are kept:
+    // these cuts land inside the replacement.
+    const text = `${'a'.repeat(95)} ${ghToken} ${'b'.repeat(4 * SCRUB_MARGIN)}`;
+    for (const maxLength of [127, 130, 135]) {
+      const { text: out, count } = scrubber.scrubText(text, { maxLength });
+      expect(out).toBe(`${'a'.repeat(95)}  [truncated]`);
+      expect(count).toBe(1);
+    }
+    // All of the text was scanned.
+    const short = `${'a'.repeat(95)} ${ghToken} tail`;
+    expect(scrubber.scrubText(short, { maxLength: 100 }).text).toBe(
+      `${'a'.repeat(95)}  [truncated]`
+    );
+    // A cut right after the replacement keeps it.
+    expect(scrubber.scrubText(short, { maxLength: 106 }).text).toBe(
+      `${'a'.repeat(95)} [SCRUBBED] [truncated]`
     );
   });
 

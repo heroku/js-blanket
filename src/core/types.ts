@@ -333,7 +333,10 @@ export interface ScrubTextOptions {
    * so a credential that crosses the cut is still replaced, and then cut, with
    * `truncatedMarker` added. Scanning time grows with the length scanned, so
    * this also bounds the work for very long text. The output is at most
-   * `maxLength` characters plus the marker.
+   * `maxLength` characters plus the marker, and is shorter when scrubbing
+   * shortened the text scanned: about as many characters fewer as the
+   * replacements saved, up to half of `maxLength`. Past that, a longer window
+   * is scanned to make up the rest. A cut never splits a replacement.
    *
    * A JWT is matched at any length, so one longer than the margin that crosses
    * the cut can be kept in part. Its signature, past the cut, is dropped. The

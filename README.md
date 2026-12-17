@@ -261,8 +261,11 @@ scrubber.scrubText(hugeLogOutput, { maxLength: 65_536 }).text;
 // at most 65,536 characters, then ' [truncated]'
 ```
 
-Scanning time grows with length, so `maxLength` also bounds the work. The count
-includes anything replaced in the part scanned past the cut.
+Scanning time grows with length, so `maxLength` also bounds the work. Text that
+scrubbing shortens comes out about that much shorter than `maxLength`, rather
+than be scanned again, unless less than half of `maxLength` would be left. A cut
+never splits a replacement. The count includes anything replaced in the part
+scanned past the cut.
 
 ### Text Rules
 
