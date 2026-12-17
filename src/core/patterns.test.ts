@@ -721,7 +721,7 @@ describe('CREDENTIAL_PATTERNS', () => {
     for (const input of inputs) {
       const start = performance.now();
       scrub(input);
-      expect(performance.now() - start).to.be.lessThan(2000);
+      expect(performance.now() - start).to.be.lessThan(500);
     }
   });
 });
@@ -782,7 +782,7 @@ describe('PII_PATTERNS', () => {
     ]) {
       const start = performance.now();
       scrubPii(input);
-      expect(performance.now() - start).to.be.lessThan(2000);
+      expect(performance.now() - start).to.be.lessThan(500);
     }
   });
 });
