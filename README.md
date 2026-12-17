@@ -436,8 +436,10 @@ they're labelled. It also matches each value escaped as in a JSON string or
 `util.inspect` output, with its newlines written the other way, and
 percent-encoded as `encodeURIComponent`, `encodeURI`, `URLSearchParams` and
 other common encoders write it (a space as `%20` or `+`, hex digits in either
-case). Add `'hex'` to `variants` to match the value hex-encoded too. The values
-are matched in one pass, longest first. Put the rule before the other patterns,
+case). Add `'hex'` or `'base64'` to `variants` to match the value hex- or
+base64-encoded too; base64 is matched only where the value was encoded on its
+own, not as part of longer data such as a Basic credential. The values are
+matched in one pass, longest first. Put the rule before the other patterns,
 which could replace part of a value and keep the rest from matching.
 
 ```typescript

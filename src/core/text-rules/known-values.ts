@@ -3,7 +3,8 @@ import { SCRUB_MARGIN } from '../scrub-margin.js';
 import type { TextRule } from '../types.js';
 
 /** One of the ways createKnownValuesRule matches a value as written. */
-export type KnownValueVariant = 'json' | 'inspect' | 'url' | 'newlines' | 'hex';
+export type KnownValueVariant =
+  'json' | 'inspect' | 'url' | 'newlines' | 'hex' | 'base64';
 
 /** Options for `createKnownValuesRule`. */
 export interface KnownValuesRuleOptions {
@@ -35,7 +36,11 @@ export interface KnownValuesRuleOptions {
    *   `!'()*~`, write a space as `+`, or use lower-case hex (Python, Go,
    *   Java, PHP, Ruby, .NET);
    * - `newlines`: with each `\n` written `\r\n`, and each `\r\n` written `\n`;
-   * - `hex`: the UTF-8 bytes in hex, in lower and upper case.
+   * - `hex`: the UTF-8 bytes in hex, in lower and upper case;
+   * - `base64`: the UTF-8 bytes in standard base64, with and without its `=`
+   *   padding, of the value and of its `newlines` forms. It's matched only
+   *   where the value was encoded on its own, not as part of longer data
+   *   such as a Basic credential's `user:password`.
    */
   variants?: readonly KnownValueVariant[] | undefined;
 }
@@ -54,6 +59,20 @@ function toHex(value: string): string {
   return Array.from(new TextEncoder().encode(value), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
+}
+
+/** The UTF-8 bytes of `value` in standard base64, as Buffer writes them. */
+function toBase64(value: string): string {
+  let binary = '';
+  for (const byte of new TextEncoder().encode(value)) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
+/** `value` with each `\n` written `\r\n`, and with each `\r\n` written `\n`. */
+function newlineForms(value: string): string[] {
+  return [value.replace(/\r?\n/g, '\r\n'), value.replace(/\r\n/g, '\n')];
 }
 
 /**
@@ -139,13 +158,19 @@ function variantsOf(
         out.push(...urlForms(value));
         break;
       case 'newlines':
-        out.push(value.replace(/\r?\n/g, '\r\n'), value.replace(/\r\n/g, '\n'));
+        out.push(...newlineForms(value));
         break;
       case 'hex': {
         const hex = toHex(value);
         out.push(hex, hex.toUpperCase());
         break;
       }
+      case 'base64':
+        for (const form of new Set([value, ...newlineForms(value)])) {
+          const encoded = toBase64(form);
+          out.push(encoded, encoded.replace(/=+$/, ''));
+        }
+        break;
       default:
         throw new RangeError(`Unknown value variant: ${String(variant)}`);
     }

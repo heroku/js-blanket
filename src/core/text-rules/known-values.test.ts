@@ -118,13 +118,77 @@ describe('createKnownValuesRule', () => {
     }
   );
 
-  it('throws a RangeError for the base64 variant, which is not offered', () => {
+  it('replaces base64 only when asked, with or without its padding', () => {
+    const value = 'token-1234';
+    const padded = Buffer.from(value).toString('base64');
+    expect(padded).toMatch(/=$/);
+    const text = `${padded} ${padded.replace(/=+$/, '')}.`;
+    expect(scrubWith([value], { minLength: 4 }, text).count).toBe(0);
+    expect(
+      scrubWith([value], { minLength: 4, variants: ['base64'] }, text)
+    ).toEqual({ text: '[SCRUBBED] [SCRUBBED].', count: 2 });
+  });
+
+  it.each(['a', 'ab', 'abc', 'é', 'ü€😀', '\ud800'])(
+    'writes base64 like Buffer for %j',
+    (value) => {
+      const base64 = Buffer.from(value).toString('base64');
+      expect(
+        scrubWith(
+          [value],
+          { minLength: 1, variants: ['base64'] },
+          `<${base64}>`
+        ).text
+      ).toBe('<[SCRUBBED]>');
+    }
+  );
+
+  it('replaces the base64 of a value with its newlines written either way', () => {
+    const value = 'line-one\r\nline-two\nline-three';
+    const forms = [
+      value,
+      'line-one\r\nline-two\r\nline-three',
+      'line-one\nline-two\nline-three',
+    ].map((form) => Buffer.from(form).toString('base64'));
+    expect(
+      scrubWith(
+        [value],
+        { minLength: 4, variants: ['base64'] },
+        forms.join(' ')
+      )
+    ).toEqual({ text: '[SCRUBBED] [SCRUBBED] [SCRUBBED]', count: 3 });
+  });
+
+  it('leaves a value encoded as part of longer data in base64', () => {
+    const text = Buffer.from('jdoe:pass-1234').toString('base64');
+    expect(
+      scrubWith(['pass-1234'], { minLength: 4, variants: ['base64'] }, text)
+        .count
+    ).toBe(0);
+  });
+
+  it('throws a RangeError for a value whose base64 is longer than 16,384 characters', () => {
+    expect(() =>
+      createKnownValuesRule(['x'.repeat(12_288)], {
+        minLength: 8,
+        variants: ['base64'],
+      })
+    ).not.toThrow();
+    expect(() =>
+      createKnownValuesRule(['x'.repeat(12_289)], {
+        minLength: 8,
+        variants: ['base64'],
+      })
+    ).toThrow(RangeError);
+  });
+
+  it('throws a RangeError for an unknown variant', () => {
     expect(() =>
       createKnownValuesRule(['s3cr3t-value'], {
         minLength: 8,
-        variants: ['base64' as KnownValueVariant],
+        variants: ['base32' as KnownValueVariant],
       })
-    ).toThrow(new RangeError('Unknown value variant: base64'));
+    ).toThrow(new RangeError('Unknown value variant: base32'));
   });
 
   // How other languages percent-encode `S3CR3T!pass(1)*'~ x/y@z`.
@@ -358,7 +422,7 @@ describe('createKnownValuesRule', () => {
     const started = Date.now();
     const rule = createKnownValuesRule(VALUES, {
       minLength: 8,
-      variants: ['json', 'inspect', 'url', 'newlines', 'hex'],
+      variants: ['json', 'inspect', 'url', 'newlines', 'hex', 'base64'],
     });
     expect(rule.apply('hello world', (secret) => `<${secret}>`)).toBe(
       'hello world'
@@ -369,7 +433,7 @@ describe('createKnownValuesRule', () => {
   it('scans 1 MB for 1,000 values in under 2 seconds', () => {
     const rule = createKnownValuesRule(VALUES, {
       minLength: 8,
-      variants: ['json', 'inspect', 'url', 'newlines', 'hex'],
+      variants: ['json', 'inspect', 'url', 'newlines', 'hex', 'base64'],
     });
     const hex = Buffer.from(VALUES[7] ?? '').toString('hex');
     const line = `2026-12-11T10:00:00Z app[web.1]: GET /items 200 request_id=abc ${VALUES[500] ?? ''} ${hex}\n`;
