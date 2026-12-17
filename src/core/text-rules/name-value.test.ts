@@ -412,6 +412,42 @@ describe('createNameValueRule with CREDENTIAL_PATTERNS and URL_RULE', () => {
     });
   });
 
+  describe('values that run on into more of a shell word', () => {
+    it.each([
+      [
+        'an escaped quote in a single-quoted env line',
+        "SECRET='a'\\''b c d'",
+        `SECRET=${R}`,
+      ],
+      [
+        'an escaped quote in a single-quoted name: value line',
+        "secret: 'it'\\''s a secret'",
+        `secret: ${R}`,
+      ],
+      ['a double-quoted part glued on', 'TOKEN="a b"c', `TOKEN=${R}`],
+      [
+        'a quoted part glued to an unquoted value',
+        "run --token=abc'def ghi' next",
+        `run --token=${R} next`,
+      ],
+      [
+        'a quoted part glued on in a query string',
+        "?token='a b'c&x=1",
+        `?token=${R}&x=1`,
+      ],
+    ])('replaces %s whole', (_label, input, expected) => {
+      expect(scrub(input)).toEqual({ text: expected, count: 1 });
+    });
+
+    it('stops at punctuation, whitespace and the end of the line', () => {
+      expect(scrub("{ password: 'a', user: 'u' }").text).toBe(
+        `{ password: '${R}', user: 'u' }`
+      );
+      expect(scrub('SECRET="a b" c d').text).toBe(`SECRET="${R}" c d`);
+      expect(scrub("SECRET='a'\nNEXT=1").text).toBe(`SECRET='${R}'\nNEXT=1`);
+    });
+  });
+
   describe('name: value lines in any case', () => {
     it.each([
       ['a lower-case name', 'password: hunter2', `password: ${R}`],
@@ -652,6 +688,8 @@ describe('createNameValueRule with CREDENTIAL_PATTERNS and URL_RULE', () => {
         `${'\\"a\\":'.repeat(1000)}\n`,
         `password=${'-----BEGIN'.repeat(1000)}\n`,
         `${'k: '.repeat(2000)}\n`,
+        `password='a'${"\\''b".repeat(2000)}\n`,
+        `${"token=a'".repeat(2000)}\n`,
       ].join('');
       const big = adversarial.repeat(Math.ceil(FIVE_MB / adversarial.length));
       const started = Date.now();

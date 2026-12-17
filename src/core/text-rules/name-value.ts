@@ -38,6 +38,26 @@ const READERS = {
   query: /([^\s"'&;#]+)/y,
 } as const;
 
+/**
+ * The rest of a shell word, after a value that ends at a quote: quoted
+ * parts, escaped characters, and unquoted characters up to whitespace (for a
+ * query parameter, also up to `&`, `;` or `#`). Each part consumes what it
+ * scans, so the scan stays linear.
+ */
+const CONTINUATIONS: Partial<Record<ValueMode, RegExp>> = {
+  line: /(?:'[^'\r\n]*'?|"(?:\\[^\r\n]|[^"\\\r\n])*"?|\\[^\r\n]|[^\s"'\\])*/y,
+  bare: /(?:'[^'\r\n]*'?|"(?:\\[^\r\n]|[^"\\\r\n])*"?|\\[^\r\n]|[^\s"'\\])*/y,
+  query:
+    /(?:'[^'\r\n]*'?|"(?:\\[^\r\n]|[^"\\\r\n])*"?|\\[^\r\n]|[^\s"'\\&;#])*/y,
+};
+
+/**
+ * Whether the character after a value carries on the same shell word: a
+ * quote, a backslash or a word character. Punctuation such as the `,` after
+ * `password: 'x',` in util.inspect output ends it.
+ */
+const WORD_GOES_ON = /^["'\\\w]/;
+
 function readValue(
   text: string,
   start: number,
@@ -65,6 +85,19 @@ function readValue(
   const match = reader.exec(text);
   if (!match?.[1]) {
     return undefined;
+  }
+  // A value glued to more of the same shell word (`'a'\''b c'`,
+  // `abc'def'`) is replaced whole, quotes and all, or the rest of the word
+  // would be kept.
+  const continuation = CONTINUATIONS[mode];
+  if (continuation && WORD_GOES_ON.test(text.charAt(reader.lastIndex))) {
+    continuation.lastIndex = reader.lastIndex;
+    continuation.exec(text);
+    return {
+      start,
+      end: continuation.lastIndex,
+      after: continuation.lastIndex,
+    };
   }
   return {
     start: start + open,
@@ -232,7 +265,8 @@ const FORMS: readonly {
  *
  * A quoted value is replaced inside its quotes; an unquoted one on a line of
  * its own runs to the end of the line, so a value with spaces is replaced
- * whole. A value from a PEM private key's BEGIN line on is left to
+ * whole. A value glued to more of the same shell word, such as the `'\''`
+ * of an escaped quote, is replaced whole, quotes and all. A value from a PEM private key's BEGIN line on is left to
  * CREDENTIAL_PATTERNS, which replaces the key across lines, so use the two
  * together, this first. The cost stays linear on long input.
  *

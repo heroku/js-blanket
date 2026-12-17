@@ -398,9 +398,10 @@ A quoted value is replaced inside its quotes. An unquoted value on a line of its
 own runs to the end of the line, so a value with spaces is replaced whole.
 Inside a line it runs to whitespace, and a pair at the start of the text or
 after `?`, `&`, `;` or `#` also stops at `&`, `;` or `#`, so the next pair is
-kept. An `Authorization` value keeps its scheme word. Use the rule before
-`CREDENTIAL_PATTERNS`, which replaces a PEM private key across lines; a value
-from a key's BEGIN line on is left to it.
+kept. A value glued to more of the same shell word, as in `SECRET='it'\''s'`, is
+replaced whole, quotes and all. An `Authorization` value keeps its scheme word.
+Use the rule before `CREDENTIAL_PATTERNS`, which replaces a PEM private key
+across lines; a value from a key's BEGIN line on is left to it.
 
 ```typescript
 import {
