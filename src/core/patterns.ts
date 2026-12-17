@@ -1,5 +1,5 @@
 import { pemLine } from './pem.js';
-import { CODE_KINDS } from './sensitive-names.js';
+import { CODE_KINDS, NOT_SECRET_TOKENS } from './sensitive-names.js';
 
 /**
  * JSON Web Tokens, signed or not (`eyJ….eyJ….`), shared by PII_PATTERNS and
@@ -20,10 +20,17 @@ const JWT_SOURCE =
 const CODE_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}[-_.[])?(?:${[...CODE_KINDS].join('|')})[-_]?)?code`;
 
 /**
+ * `token` at the end of a parameter name, unless a word from NOT_SECRET_TOKENS
+ * comes right before it: `next_page_token`, `pageToken` and `progressToken`
+ * are cursors and IDs, not credentials.
+ */
+const TOKEN_PARAM_END = String.raw`(?<!(?:${[...NOT_SECRET_TOKENS].join('|')})[-_.]?)token`;
+
+/**
  * The name and value of a secret query or form parameter, shared by the two
  * parameter patterns in CREDENTIAL_PATTERNS.
  */
-const SECRET_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}(?:token|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?|verifier)|${CODE_PARAM_NAME})(?:\]|%5D)?|sig)`;
+const SECRET_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}(?:${TOKEN_PARAM_END}|secret(?:[-_]?(?:access[-_]?)?key)?|passw(?:or)?d(?:[-_]?confirm(?:ation)?)?|api[-_]?key|signature|credentials?|verifier)|${CODE_PARAM_NAME})(?:\]|%5D)?|sig)`;
 const SECRET_PARAM_VALUE = String.raw`[^\s&#;"'\x60<>()[\]{}]{1,16384}`;
 
 /**
@@ -167,7 +174,8 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // CODE_PARAM_NAME), or is `sig`: `?access_token=…`, `#id_token=…`,
   // `?code=…`, `&code_verifier=…`, `&X-Amz-Signature=…`, `user[password]=…`,
   // or a form body `password=…&user=…`. Names that only start with one, like
-  // `max_tokens` or `token_type`, are left alone. The name must start the
+  // `max_tokens` or `token_type`, are left alone, and so are pagination and
+  // progress tokens (`next_page_token`, `pageToken`, `progressToken`). The name must start the
   // text or follow `?`, `#`, `&` or `;`, so `DATABASE_PASSWORD=…` in prose is
   // left alone. The value stops at the next separator, whitespace, quote or
   // bracket.

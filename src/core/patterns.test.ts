@@ -582,6 +582,15 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(scrub(text)).to.equal(text);
     });
 
+    it('leaves pagination and progress tokens alone', () => {
+      const text =
+        '?next_page_token=abc&pageToken=def&progressToken=p1&nextToken=n&continuation_token=c';
+      expect(scrub(text)).to.equal(text);
+      expect(scrub('?page=2&access_token=abc&csrf_token=def')).to.equal(
+        '?page=2&access_token=[SCRUBBED]&csrf_token=[SCRUBBED]'
+      );
+    });
+
     it('scrubs a form body inside other text', () => {
       expect(scrub('request body: password=hunter2&user=u')).to.equal(
         'request body: password=[SCRUBBED]&user=u'

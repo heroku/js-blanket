@@ -69,9 +69,10 @@ const TOKEN_COUNTS = new Set([
 /**
  * Words before `TOKEN` or `TOKENS` that make it an opaque ID rather than a
  * credential: MCP's `progressToken`, pagination's `nextToken` and
- * `page_token`, .NET's `cancellationToken`, an `idempotency_token`.
+ * `page_token`, .NET's `cancellationToken`, an `idempotency_token`. The secret
+ * parameter patterns in CREDENTIAL_PATTERNS use them too.
  */
-const NOT_SECRET_TOKENS = new Set([
+export const NOT_SECRET_TOKENS: ReadonlySet<string> = new Set([
   'CANCELLATION',
   'CONTINUATION',
   'IDEMPOTENCY',
