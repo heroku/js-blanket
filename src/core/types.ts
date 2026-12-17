@@ -214,10 +214,11 @@ export interface ScrubConfig {
    * When `true`, an Error under any key (or passed to `scrub` itself) becomes
    * a plain object with its `name`, `message` and `stack`, its own enumerable
    * properties (such as `code`), its `cause`, and an AggregateError's
-   * `errors`. The username in home-directory paths in those strings is
-   * scrubbed (see `HOME_PATH_PATTERNS`), and then they are scrubbed like any
-   * other value, so `fields` and `patterns` apply to them. A field or path
-   * match on the Error's own key still replaces the whole Error.
+   * `errors`. The username in home-directory paths, and UNC paths whole, in
+   * those strings are scrubbed (see `HOME_PATH_PATTERNS`), and then they are
+   * scrubbed like any other value, so `fields` and `patterns` apply to them.
+   * A field or path match on the Error's own key still replaces the whole
+   * Error.
    *
    * The output for an Error is a null-prototype object, not an Error. With
    * `recursive: false`, or where an Error's properties would be past

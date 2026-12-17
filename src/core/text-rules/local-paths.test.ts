@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CREDENTIAL_PATTERNS,
+  HOME_PATH_PATTERNS,
   PII_PATTERNS,
   createLocalPathRule,
   type LocalPathRuleOptions,
@@ -289,6 +290,93 @@ describe('createLocalPathRule', () => {
       const start = performance.now();
       new Scrubber({ patterns: [rule] }).scrubText(text);
       expect(performance.now() - start).to.be.below(500);
+    }
+  });
+});
+
+describe('HOME_PATH_PATTERNS', () => {
+  const names = (text: string): string =>
+    new Scrubber({ patterns: HOME_PATH_PATTERNS }).scrubText(text).text;
+
+  it('replaces only the name, in the paths createLocalPathRule covers', () => {
+    const cases: [string, string][] = [
+      [
+        '/Users/jane/x and /home/sam/y',
+        '/Users/[SCRUBBED]/x and /home/[SCRUBBED]/y',
+      ],
+      [
+        'at file:///Users/jane/a.js:1:2',
+        'at file:///Users/[SCRUBBED]/a.js:1:2',
+      ],
+      [
+        String.raw`C:\Users\jane doe\AppData\x`,
+        String.raw`C:\Users\[SCRUBBED]\AppData\x`,
+      ],
+      [
+        'open /mnt/c/Users/Jane Doe/x failed',
+        'open /mnt/c/Users/[SCRUBBED]/x failed',
+      ],
+      ['/c/Users/jane/x', '/c/Users/[SCRUBBED]/x'],
+      ['/cygdrive/d/Users/jane/x', '/cygdrive/d/Users/[SCRUBBED]/x'],
+      [
+        String.raw`\\wsl$\Ubuntu\home\jane\x`,
+        String.raw`\\wsl$\Ubuntu\home\[SCRUBBED]\x`,
+      ],
+      [
+        String.raw`open \\JANE-PC\share\jane doe\x failed`,
+        'open [SCRUBBED] failed',
+      ],
+      ['open //srv/dfs/home/jane/x', 'open [SCRUBBED]'],
+      ['ssh jane@/home/jane/x', 'ssh jane@/home/[SCRUBBED]/x'],
+    ];
+    for (const [text, expected] of cases) {
+      expect(names(text), text).to.equal(expected);
+    }
+  });
+
+  it('changes every path createLocalPathRule changes, and leaves alone what it leaves alone', () => {
+    const changed = [
+      '/Users/jane/x',
+      '/home/jane:12:3',
+      String.raw`c:\USERS\jane\x`,
+      String.raw`C:\Documents and Settings\jane\x`,
+      String.raw`\\?\C:\Users\jane\x`,
+      String.raw`{ path: 'C:\\Users\\jane doe\\x' }`,
+      '/MNT/C/users/jane/x',
+      String.raw`\\wsl.localhost\Ubuntu-22.04\home\jane\x`,
+      String.raw`\\?\UNC\fileserver\users$\jane\x`,
+      String.raw`open \\srv\My Share\jane\x failed`,
+      'at file://srv/share/jane/a.js:1:2',
+      'smb://srv/share/jane/x',
+    ];
+    for (const text of changed) {
+      expect(paths(text), text).not.to.equal(text);
+      expect(names(text), text).not.to.equal(text);
+      expect(names(text), text).not.to.include('jane');
+    }
+    const kept = [
+      'https://api.heroku.com/apps/x https://example.com/home/page',
+      'file:///opt/heroku/a.js',
+      String.raw`\\.\pipe\heroku-ipc`,
+      String.raw`D:\work\repo\x.js`,
+      String.raw`xC:\Users\jane`,
+      '/usr/local/lib/node_modules/heroku/a.js /opt/home/x /var/Users/y /opt/c/Users/jane',
+    ].join(' ');
+    expect(paths(kept)).to.equal(kept);
+    expect(names(kept)).to.equal(kept);
+  });
+
+  it('scans long text without a path in linear time', () => {
+    for (const text of [
+      String.raw`\\a\b\c d e f g `.repeat(20000),
+      'C:\\Users\\a b c d e f '.repeat(20000),
+      '/mnt/c/Users/a b c d '.repeat(20000),
+      'x/home/ '.repeat(50000),
+      '//wsl$/'.repeat(50000),
+    ]) {
+      const start = performance.now();
+      names(text);
+      expect(performance.now() - start, text.slice(0, 20)).to.be.below(500);
     }
   });
 });

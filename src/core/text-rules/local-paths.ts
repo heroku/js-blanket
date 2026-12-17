@@ -33,9 +33,10 @@ const NAME = `${NAME_CHAR}{1,255}`;
 // `C:\Users\jane and more text` doesn't swallow the rest of the line.
 const SPACED_NAME = `(?:${NAME_CHAR}{1,64}(?: ${NAME_CHAR}{1,64}){1,4}(?=[\\\\/"'\`])|${NAME})`;
 // A server or share name in a UNC path. Not `~`, which the home step left
-// (`file://~/a.js`).
+// (`file://~/a.js`), and not WSL's `wsl$` or `wsl.localhost`, whose homes
+// have their own pattern.
 const UNC_CHAR = '[^\\\\/\\s"\'<>|*:]';
-const UNC_SERVER = `(?!~[\\\\/])${UNC_CHAR}{1,255}`;
+const UNC_SERVER = `(?!~[\\\\/]|wsl(?:\\$|\\.localhost)[\\\\/])${UNC_CHAR}{1,255}`;
 const UNC_SHARE = `(?!~[\\\\/])(?:${UNC_CHAR}{1,64}(?: ${UNC_CHAR}{1,64}){1,4}(?=[\\\\/])|${UNC_CHAR}{1,255})`;
 // A separator in a UNC path: either slash, doubled in inspected objects
 // (`'\\\\srv\\share'`).
@@ -44,63 +45,98 @@ const UNC_REST = `${UNC_SERVER}${UNC_SEP}${UNC_SHARE}(?:${UNC_SEP}${SPACED_NAME}
 
 type PathKind = 'home' | 'unc';
 
-// Paths that hold a user's name, and what kind of replacement each gets.
-const LOCAL_PATH_PATTERNS: ReadonlyArray<readonly [RegExp, PathKind]> = [
+// Where a home starts, up to the user's name, and what the name can be.
+// Shared by createLocalPathRule, which replaces both, and HOME_PATH_PATTERNS,
+// which replaces only the name.
+const HOMES: ReadonlyArray<
+  readonly [location: string, name: string, flags: string]
+> = [
   // WSL from Windows: \\wsl$\Ubuntu\home\jane or \\wsl.localhost\Ubuntu\home\jane.
   [
-    new RegExp(
-      `[\\\\/]{2}wsl(?:\\$|\\.localhost)[\\\\/][^\\\\/\\s]{1,255}[\\\\/]home[\\\\/]${NAME}`,
-      'gi'
-    ),
-    'home',
-  ],
-  // Other UNC paths, \\server\share\... and \\?\UNC\server\share\..., whole:
-  // a user's name can sit at any depth (\\srv\c$\Users\jane,
-  // \\srv\dfs\home\jane). Backslashes may be doubled and later separators
-  // may be forward slashes. Not \\?\C:\ or \\.\pipe, nor the rest of one
-  // (`\\pipe\\x` in `\\\\.\\pipe\\x`), nor a path with doubled backslashes
-  // (`C:\\Users`, `src\\lib`).
-  [
-    new RegExp(
-      `(?<![\\w.?:\\\\])(?:\\\\\\\\){1,2}(?:\\?${UNC_SEP}UNC${UNC_SEP})?(?![?.]\\\\)${UNC_REST}`,
-      'gi'
-    ),
-    'unc',
-  ],
-  // The same starting with forward slashes (//srv/share/...,
-  // file://srv/share/..., file:////srv/share/..., smb://srv/share/...). Not
-  // after another `:` or word character, so URLs (https://host/path) are left
-  // alone, and not `///`, the start of a local file URL.
-  [
-    new RegExp(
-      `(?:(?<=\\bfile:)(?:\\/\\/)?|(?<=\\bsmb:)|(?<![\\w:/]))\\/\\/${UNC_REST}`,
-      'gi'
-    ),
-    'unc',
+    '[\\\\/]{2}wsl(?:\\$|\\.localhost)[\\\\/][^\\\\/\\s]{1,255}[\\\\/]home[\\\\/]',
+    NAME,
+    'gi',
   ],
   // Windows profiles, with either slash (stack traces use
   // file:///C:/Users/...), including the legacy location and \\?\C:\Users.
-  // Before the POSIX pattern, so `C:/Users/jane` is not matched as
+  // Before the POSIX homes, so `C:/Users/jane` is not matched as
   // `/Users/jane`. Separators may be doubled, as in inspected objects.
   [
-    new RegExp(
-      `\\b[A-Za-z]:(?:\\\\{1,2}|/)(?:Users|Documents and Settings)(?:\\\\{1,2}|/)${SPACED_NAME}`,
-      'gi'
-    ),
-    'home',
+    '\\b[A-Za-z]:(?:\\\\{1,2}|/)(?:Users|Documents and Settings)(?:\\\\{1,2}|/)',
+    SPACED_NAME,
+    'gi',
   ],
   // A Windows profile from WSL (/mnt/c/Users), Git Bash (/c/Users) or
   // Cygwin (/cygdrive/c/Users).
   [
-    new RegExp(
-      `(?<![\\w.-])(?:\\/mnt|\\/cygdrive)?\\/[A-Za-z]\\/(?:Users|Documents and Settings)\\/${SPACED_NAME}`,
-      'gi'
-    ),
-    'home',
+    '(?<![\\w.-])(?:\\/mnt|\\/cygdrive)?\\/[A-Za-z]\\/(?:Users|Documents and Settings)\\/',
+    SPACED_NAME,
+    'gi',
   ],
-  // macOS and Linux homes.
-  [new RegExp(`(?<![\\w.-])\\/(?:Users|home)\\/${NAME}`, 'g'), 'home'],
+  // macOS and Linux homes. Not after a word character, `.` or `-`, so a URL
+  // path like `https://example.com/home/page` is left alone.
+  ['(?<![\\w.-])\\/(?:Users|home)\\/', SPACED_NAME, 'g'],
 ];
+
+// UNC paths, whole: a user's name can sit at any depth (\\srv\c$\Users\jane,
+// \\srv\dfs\home\jane).
+const UNC_PATHS: readonly RegExp[] = [
+  // \\server\share\... and \\?\UNC\server\share\.... Backslashes may be
+  // doubled and later separators may be forward slashes. Not \\?\C:\ or
+  // \\.\pipe, nor the rest of one (`\\pipe\\x` in `\\\\.\\pipe\\x`), nor a
+  // path with doubled backslashes (`C:\\Users`, `src\\lib`).
+  new RegExp(
+    `(?<![\\w.?:\\\\])(?:\\\\\\\\){1,2}(?:\\?${UNC_SEP}UNC${UNC_SEP})?(?![?.]\\\\)${UNC_REST}`,
+    'gi'
+  ),
+  // The same starting with forward slashes (//srv/share/...,
+  // file://srv/share/..., file:////srv/share/..., smb://srv/share/...). Not
+  // after another `:` or word character, so URLs (https://host/path) are left
+  // alone, and not `///`, the start of a local file URL.
+  new RegExp(
+    `(?:(?<=\\bfile:)(?:\\/\\/)?|(?<=\\bsmb:)|(?<![\\w:/]))\\/\\/${UNC_REST}`,
+    'gi'
+  ),
+];
+
+const homePattern = ([location, name, flags]: (typeof HOMES)[number]) =>
+  [new RegExp(`${location}${name}`, flags), 'home'] as const;
+
+// Paths that hold a user's name, and what kind of replacement each gets.
+const LOCAL_PATH_PATTERNS: ReadonlyArray<readonly [RegExp, PathKind]> = [
+  ...HOMES.slice(0, 1).map(homePattern),
+  ...UNC_PATHS.map((pattern) => [pattern, 'unc'] as const),
+  ...HOMES.slice(1).map(homePattern),
+];
+
+/**
+ * The username in a home-directory path, for `patterns`: `/Users/<name>`,
+ * `/home/<name>`, Windows profiles (`C:\Users\<name>`,
+ * `C:\Documents and Settings\<name>`, with either slash, doubled
+ * backslashes, or in a `file:///` or `\\?\` path), WSL
+ * (`/mnt/c/Users/<name>`, `\\wsl$\Ubuntu\home\<name>`), Git Bash
+ * (`/c/Users/<name>`) and Cygwin (`/cygdrive/c/Users/<name>`). Only the name
+ * is replaced, so `/Users/[SCRUBBED]/proj/index.js:1:2` still shows where a
+ * stack frame is. UNC paths (`\\server\share\...`, `//server/share/...`) are
+ * replaced whole, since a name can sit at any depth in them. Windows paths
+ * match in any case.
+ *
+ * A name with spaces is replaced up to the next separator or closing quote;
+ * with neither after it, only its first word is. URLs
+ * (`https://example.com/home/page`), device paths (`\\.\pipe\x`) and paths
+ * outside a home (`/opt/home/x`) are left alone. These are the paths
+ * `createLocalPathRule` covers; use it to replace the home location with the
+ * name (`~/proj`).
+ *
+ * The Scrubber applies these to the text of Errors when the `errors` option
+ * is on, whatever `patterns` is set to.
+ */
+export const HOME_PATH_PATTERNS: readonly RegExp[] = Object.freeze([
+  ...HOMES.map(
+    ([location, name, flags]) => new RegExp(`(?<=${location})${name}`, flags)
+  ),
+  ...UNC_PATHS.map((pattern) => new RegExp(pattern.source, pattern.flags)),
+]);
 
 function escapeRegExp(text: string): string {
   return text.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&');

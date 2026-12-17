@@ -126,7 +126,8 @@ Three pattern presets are exported:
   credential is replaced in full up to 16,384 characters, Node's default maximum
   HTTP header size.
 - `HOME_PATH_PATTERNS`: the user name in home directory paths (`/Users/<name>/`,
-  `/home/<name>/`, `C:\Users\<name>\`); see [Error Values](#error-values).
+  `/home/<name>/`, `C:\Users\<name>\`), and UNC paths whole; see
+  [Error Values](#error-values).
 
 ```typescript
 import { CREDENTIAL_PATTERNS, Scrubber } from '@heroku/js-blanket';
@@ -210,11 +211,13 @@ scrubber.scrub({ lastError: new Error('login failed', { cause }) }).data;
 - Only `HOME_PATH_PATTERNS` apply to Error text on their own. Pass
   `CREDENTIAL_PATTERNS` and `PII_PATTERNS` too, as above, or tokens and emails
   in messages and stacks are kept.
-- `HOME_PATH_PATTERNS` replace the name in `/Users/<name>/`, `/home/<name>/`,
-  `/mnt/c/Users/<name>/`, `C:\Users\<name>\` and
-  `C:\Documents and Settings\<name>\`, and their `file://` and `\\?\` forms, so
-  a stack frame still shows where it is. A name with spaces is replaced up to
-  the next separator. They match only where a path starts, so a URL path like
+- `HOME_PATH_PATTERNS` replace the name in the home paths
+  [`createLocalPathRule`](#local-paths) covers: `/Users/<name>/`,
+  `/home/<name>/`, `C:\Users\<name>\`, `C:\Documents and Settings\<name>\`, WSL,
+  Git Bash and Cygwin paths, and their `file://` and `\\?\` forms, so a stack
+  frame still shows where it is. UNC paths (`\\server\share\...`) are replaced
+  whole, since a name can sit at any depth in them. A name with spaces is
+  replaced up to the next separator or closing quote. A URL path like
   `https://example.com/home/page` is left alone. They apply to the text of
   Errors whatever `patterns` is set to, and the export lets you add them to
   `patterns` for other strings.
@@ -546,8 +549,8 @@ scrubber.scrubText('ENOENT: open C:\\Users\\jane doe\\.netrc').text;
 - `replacement` and `uncReplacement` change `~` and `<unc>`. The replacements
   are counted, and `scrubText` allows for them when it places a cut.
 
-Unlike `HOME_PATH_PATTERNS`, which replaces only the name
-(`/Users/[SCRUBBED]/x`), the rule replaces the home location with it (`~/x`).
+It covers the same paths as `HOME_PATH_PATTERNS`, which replace only the name
+(`/Users/[SCRUBBED]/x`); the rule replaces the home location with it (`~/x`).
 Put it after `CREDENTIAL_PATTERNS` and `PII_PATTERNS`, so a token or an email
 address is replaced whole before a name inside it is.
 
