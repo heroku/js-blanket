@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.7.0...js-blanket-v1.8.0) (2026-12-18)
+
+
+### Features
+
+* scrub webhook URLs, and read run-together names as their spaced forms ([#96](https://github.com/heroku/js-blanket/issues/96)) ([984dca8](https://github.com/heroku/js-blanket/commit/984dca8b7d8889eb5f332b49133ec1bc776a47c2))
+
 ## [1.7.0](https://github.com/heroku/js-blanket/compare/js-blanket-v1.6.0...js-blanket-v1.7.0) (2026-12-17)
 
 
