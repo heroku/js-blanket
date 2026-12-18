@@ -36,6 +36,35 @@ const SECRET_PARAM_NAME = String.raw`(?:(?:[\w.%[\]-]{0,64}(?:${TOKEN_PARAM_END}
 const SECRET_PARAM_VALUE = String.raw`[^\s&#;"'\x60<>()[\]{}]{1,16384}`;
 
 /**
+ * The start of a webhook URL's host: a word boundary, or a percent-encoded
+ * `/` (`url=https%3A%2F%2Fhooks.slack.com…`).
+ */
+const WEBHOOK_HOST_START = String.raw`(?:\b|(?<=%2F))`;
+
+/**
+ * A `/` in a webhook URL, also as `\/` in JSON-escaped text and as `%2F`
+ * percent-encoded.
+ */
+const WEBHOOK_SLASH = String.raw`(?:\\?\/|%2F)`;
+
+/** A webhook host's optional trailing dot and port: `hooks.slack.com:443`. */
+const WEBHOOK_PORT = String.raw`\.?(?::\d{1,5})?`;
+
+/**
+ * A pattern for the path of a webhook URL after `prefix`, the host and the
+ * start of the path, whose `/`s are WEBHOOK_SLASH. The path is word
+ * characters, `-`, `%` (a percent-encoded character) and `/` (or `\/`), and
+ * `@` with `at`, so it ends at `?`, `#`, `.`, whitespace, a quote, `\"` and
+ * any other character.
+ */
+function webhookPath(prefix: string, at = false): RegExp {
+  return new RegExp(
+    String.raw`(?<=${WEBHOOK_HOST_START}${prefix}${WEBHOOK_SLASH})(?:[\w%${at ? '@' : ''}-]|\\?\/){1,16384}`,
+    'gi'
+  );
+}
+
+/**
  * Regex patterns for detecting PII in string content
  */
 export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
@@ -208,22 +237,36 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   /\b(?:gh[oprsu]_[A-Za-z\d]{36,255}|github_pat_\w{22,255}|npm_[A-Za-z\d]{36,255}|(?:AKIA|ASIA)[A-Z\d]{16}\b|xox[abeoprs]-[A-Za-z\d-]{10,255}|[rs]k_(?:live|test)_[A-Za-z\d]{16,255}|sk-(?:ant|proj)-[\w-]{20,16384})/g,
 
   // Webhook URLs whose path is the credential, since anyone with the URL can
-  // post through it: Slack (`hooks.slack.com/services/…`, and `/workflows/`
-  // and `/triggers/`), Discord (`discord.com/api/webhooks/<id>/<token>`, also
-  // on discordapp.com, ptb. and canary., and with an API version), Microsoft
-  // Teams incoming webhooks (`<tenant>.webhook.office.com/webhookb2/…` and the
-  // older `outlook.office.com/webhook/…`) and Zapier catch hooks
-  // (`hooks.zapier.com/hooks/catch/…`). The host and the prefix are kept and
-  // the path after them is replaced, up to `?`, `#`, `.`, whitespace or a
-  // quote, so `?wait=true` and the end of a sentence are kept. Webhook URLs
-  // that carry the secret in a parameter instead, such as Google Chat's
-  // `&token=` and Power Automate's `&sig=`, are covered by the parameter
-  // patterns above. Other webhook URLs, such as the endpoint of a Heroku app
-  // webhook, are only an address and are left alone.
-  /(?<=\bhooks\.slack\.com\/(?:services|workflows|triggers)\/)[\w/-]{1,1024}/gi,
-  /(?<=\b(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d{1,2}\/)?webhooks\/)[\w/-]{1,1024}/gi,
-  /(?<=\b(?:[\w-]{1,63}\.webhook\.office\.com\/webhookb2|outlook\.office(?:365)?\.com\/webhook)\/)[\w@/-]{1,1024}/gi,
-  /(?<=\bhooks\.zapier\.com\/hooks\/catch\/)[\w/-]{1,1024}/gi,
+  // post through it:
+  // - Slack: `hooks.slack.com/services/…`, `/workflows/`, `/triggers/` and a
+  //   slash command's `/commands/` response URL, also on `hooks.slack-gov.com`
+  // - Discord: `discord.com/api/webhooks/<id>/<token>`, also on
+  //   discordapp.com, `ptb.` and `canary.`, and with an API version
+  // - Microsoft Teams incoming webhooks: `<tenant>.webhook.office.com/webhookb2/…`
+  //   and `/webhook/…`, the older `outlook.office.com/webhook/…`, and the
+  //   `office365.com` and US government `.us` hosts
+  // - Zapier: `hooks.zapier.com/hooks/catch/…` and `/hooks/standard/…`
+  // The host and the start of the path are kept and the rest of the path is
+  // replaced (see webhookPath), so `?wait=true` and the end of a sentence are
+  // kept. A URL that's JSON-escaped (`https:\/\/hooks.slack.com\/…`) or
+  // percent-encoded (`?url=https%3A%2F%2Fhooks.slack.com%2F…`), or has a port,
+  // is matched too. Webhook URLs that carry the secret in a parameter instead,
+  // such as Google Chat's `&token=` and Power Automate's `&sig=`, are covered
+  // by the parameter patterns above. Other webhook URLs, such as the endpoint
+  // of a Heroku app webhook, are only an address and are left alone.
+  webhookPath(
+    String.raw`hooks\.slack(?:-gov)?\.com${WEBHOOK_PORT}${WEBHOOK_SLASH}(?:services|workflows|triggers|commands)`
+  ),
+  webhookPath(
+    String.raw`(?:(?:canary|ptb)\.)?discord(?:app)?\.com${WEBHOOK_PORT}${WEBHOOK_SLASH}api${WEBHOOK_SLASH}(?:v\d{1,2}${WEBHOOK_SLASH})?webhooks`
+  ),
+  webhookPath(
+    String.raw`(?:[\w-]{1,63}\.webhook|outlook)\.office(?:365)?\.(?:com|us)${WEBHOOK_PORT}${WEBHOOK_SLASH}webhook(?:b?2)?`,
+    true
+  ),
+  webhookPath(
+    String.raw`hooks\.zapier\.com${WEBHOOK_PORT}${WEBHOOK_SLASH}hooks${WEBHOOK_SLASH}(?:catch|standard)`
+  ),
 
   // Salesforce session IDs: the org ID, `!`, then the session secret. The org
   // ID is kept.

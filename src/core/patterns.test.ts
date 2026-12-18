@@ -721,13 +721,48 @@ describe('CREDENTIAL_PATTERNS', () => {
     const secret = 'AbCdEfGhIjKlMnOpQrStUvWx';
 
     it('replaces the path of Slack webhook URLs', () => {
-      for (const kind of ['services', 'workflows', 'triggers']) {
+      for (const kind of ['services', 'workflows', 'triggers', 'commands']) {
         expect(
           scrub(
             `posting to ${slack}/${kind}/T00000000/B00000000/${secret} failed`
           )
         ).to.equal(`posting to ${slack}/${kind}/[SCRUBBED] failed`);
       }
+      expect(
+        scrub(`https://hooks.slack-gov.com/services/T0/B0/${secret}`)
+      ).to.equal('https://hooks.slack-gov.com/services/[SCRUBBED]');
+      expect(
+        scrub(`HTTPS://HOOKS.SLACK.COM/SERVICES/T0/B0/${secret}`)
+      ).to.equal('HTTPS://HOOKS.SLACK.COM/SERVICES/[SCRUBBED]');
+    });
+
+    it('replaces the path after a port or a trailing dot on the host', () => {
+      expect(scrub(`${slack}:443/services/T0/B0/${secret}`)).to.equal(
+        `${slack}:443/services/[SCRUBBED]`
+      );
+      expect(scrub(`${slack}./services/T0/B0/${secret}`)).to.equal(
+        `${slack}./services/[SCRUBBED]`
+      );
+    });
+
+    it('replaces the path of a JSON-escaped or percent-encoded webhook URL', () => {
+      const escaped = String.raw`{"body":"{\"url\":\"https:\/\/hooks.slack.com\/services\/T0\/B0\/${secret}\"}"}`;
+      expect(scrub(escaped)).to.equal(
+        String.raw`{"body":"{\"url\":\"https:\/\/hooks.slack.com\/services\/[SCRUBBED]\"}"}`
+      );
+      expect(
+        scrub(
+          `/notify?url=https%3A%2F%2Fhooks.slack.com%2Fservices%2FT0%2FB0%2F${secret}&retry=1`
+        )
+      ).to.equal(
+        '/notify?url=https%3A%2F%2Fhooks.slack.com%2Fservices%2F[SCRUBBED]&retry=1'
+      );
+    });
+
+    it('replaces a long path in full', () => {
+      expect(
+        scrub(`${slack}/services/T0/B0/${'a'.repeat(5_000)}TAIL`)
+      ).to.equal(`${slack}/services/[SCRUBBED]`);
     });
 
     it('replaces the ID and token of Discord webhook URLs, and keeps the query', () => {
@@ -737,6 +772,9 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(
         scrub(`https://canary.discordapp.com/api/v10/webhooks/123/${secret}`)
       ).to.equal('https://canary.discordapp.com/api/v10/webhooks/[SCRUBBED]');
+      expect(
+        scrub(`https://ptb.discord.com/api/webhooks/123/${secret}/slack`)
+      ).to.equal('https://ptb.discord.com/api/webhooks/[SCRUBBED]');
     });
 
     it('replaces the path of Microsoft Teams and Zapier webhook URLs', () => {
@@ -746,14 +784,27 @@ describe('CREDENTIAL_PATTERNS', () => {
           `https://contoso.webhook.office.com/webhookb2/${guid}@${guid}/IncomingWebhook/${secret}/${guid}`
         )
       ).to.equal('https://contoso.webhook.office.com/webhookb2/[SCRUBBED]');
+      for (const url of [
+        'https://contoso.webhook.office.com/webhook',
+        'https://contoso.webhook.office365.us/webhookb2',
+        'https://contoso.webhook.office.us/webhookb2',
+        'https://outlook.office.com/webhook',
+        'https://outlook.office365.com/webhook',
+      ]) {
+        expect(
+          scrub(`${url}/${guid}@${guid}/IncomingWebhook/${secret}/${guid}`)
+        ).to.equal(`${url}/[SCRUBBED]`);
+      }
       expect(
         scrub(
-          `https://outlook.office.com/webhook/${guid}@${guid}/IncomingWebhook/${secret}`
+          `https://contoso.webhook.office.com/webhookb2/${guid}%40${guid}/IncomingWebhook/${secret}/${guid}`
         )
-      ).to.equal('https://outlook.office.com/webhook/[SCRUBBED]');
-      expect(
-        scrub('https://hooks.zapier.com/hooks/catch/123456/abcdefg/')
-      ).to.equal('https://hooks.zapier.com/hooks/catch/[SCRUBBED]');
+      ).to.equal('https://contoso.webhook.office.com/webhookb2/[SCRUBBED]');
+      for (const kind of ['catch', 'standard']) {
+        expect(
+          scrub(`https://hooks.zapier.com/hooks/${kind}/123456/abcdefg/`)
+        ).to.equal(`https://hooks.zapier.com/hooks/${kind}/[SCRUBBED]`);
+      }
     });
 
     it('stops at a quote or the end of a sentence, and scrubbing twice gives the same text', () => {
@@ -765,6 +816,12 @@ describe('CREDENTIAL_PATTERNS', () => {
       expect(scrub(once)).to.equal(once);
       expect(scrub(`Set it to ${discord}/webhooks/1/${secret}.`)).to.equal(
         `Set it to ${discord}/webhooks/[SCRUBBED].`
+      );
+      expect(scrub(`(${slack}/services/T0/B0/${secret}), next`)).to.equal(
+        `(${slack}/services/[SCRUBBED]), next`
+      );
+      expect(scrub(`${slack}/services/T0/B0/${secret}#top`)).to.equal(
+        `${slack}/services/[SCRUBBED]#top`
       );
     });
 
@@ -791,6 +848,11 @@ describe('CREDENTIAL_PATTERNS', () => {
         'https://example.com/api/webhooks/123/abc',
         'https://example.com/hooks/catch/123/abc',
         'https://notdiscord.com/api/webhooks/123/abc',
+        'https://xhooks.slack.com/services/T0/B0/abc',
+        'https://hooks.slack.com.example.com/services/T0/B0/abc',
+        'https://xhooks.zapier.com/hooks/catch/123/abc',
+        'https://webhook.office.com/webhookb2/abc',
+        'https://hooks.slack.com/archives/C0/p123',
         `${slack}/`,
         `${slack}/services/`,
         `${discord}/webhooks`,
@@ -850,6 +912,11 @@ describe('CREDENTIAL_PATTERNS', () => {
       'a.webhook.office.com/webhookb2/'.repeat(6_000),
       `outlook.office.com/webhook/${'@'.repeat(200_000)}`,
       'hooks.zapier.com/hooks/catch/'.repeat(7_000),
+      `hooks.slack.com/services/${'\\/'.repeat(100_000)}`,
+      `hooks.slack.com/services/${'%2F'.repeat(70_000)}`,
+      'https%3A%2F%2Fhooks.slack.com%2Fservices%2F'.repeat(5_000),
+      'hooks.slack.com:'.repeat(12_000),
+      `${'a-'.repeat(100_000)}.webhook.office365.us/webhookb2/`,
     ];
     for (const input of inputs) {
       const start = performance.now();
