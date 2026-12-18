@@ -171,6 +171,19 @@ describe('isSensitiveName', () => {
     'secretvalue',
     'authorizationheader',
     'sessiondata',
+    // Plurals, cookies and headers run together, read as their spaced forms
+    'refreshtokens',
+    'ACCESSTOKENS',
+    'clientsecrets',
+    'userpasswords',
+    'sessioncookie',
+    'setcookie',
+    'sessioncookies',
+    'proxyauthorization',
+    'githubtoken_data',
+    'sessioncookie_data',
+    'passwordhash',
+    'pass_hash',
   ])('%j is sensitive', (name) => {
     expect(isSensitiveName(name)).toBe(true);
   });
@@ -198,6 +211,15 @@ describe('isSensitiveName', () => {
     'SSO_DISABLED',
     'session_id_count',
     'cookie_value_count',
+    // Run together, still read as their spaced forms
+    'maxtokens',
+    'inputtokens',
+    'completiontokens',
+    'nexttoken',
+    'pagetoken',
+    'haspassword',
+    'authtoken_ttl',
+    'sessioncookie_banner',
     'payment_methods_count',
     // Counts and public values
     'max_tokens',

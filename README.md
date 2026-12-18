@@ -344,10 +344,13 @@ A name is sensitive when:
 - a word is `key` after another word (`stripe_key`, `secret_key`, `ssh_key`),
   except a key that isn't a secret: `public_key`, `cache_key`, `primary_key`,
   `sort_key`, `partition_key`, `idempotency_key`. A bare `key` isn't sensitive;
-- a one-word name ends in one (`PGPASSWORD`, `authtoken`, `clientsecret`,
-  `sshprivatekey`, `awsaccesskey`), is a run-together secret word such as
+- a one-word name ends in one and reads as sensitive with the two spaced
+  (`PGPASSWORD`, `authtoken`, `refreshtokens`, `clientsecrets`, `sessioncookie`,
+  `proxyauthorization`, `sshprivatekey`), is a run-together secret word such as
   `apikey`, `authkey` or `secretkey`, or is a secret word run together with a
-  word for what holds it (`tokenvalue`, `sessiondata`);
+  word for what holds it (`tokenvalue`, `sessiondata`, `passwordhash`).
+  `maxtokens` reads as `max_tokens` and `nexttoken` as `next_token`, so they
+  aren't sensitive;
 - the last word is `code` after a word for a one-time or authorization code,
   such as `auth`, `oauth`, `mfa`, `otp`, `sms`, `two factor`, `verification`,
   `reset` or `device` (`auth_code`, `mfaCode`, `heroku-two-factor-code`).
@@ -355,9 +358,9 @@ A name is sensitive when:
 - the last word is `auth`, `cookie`, `dsn`, `pass`, `pwd`, `salt`, `session` or
   a session cookie's name (`sessionid`, `JSESSIONID`, `PHPSESSID`) (`DB_PASS`,
   `SENTRY_DSN`, `Set-Cookie`), or one of those is followed by a word for what
-  holds its value: `value`, `header`, `jar`, `data`, `raw` or `string`
-  (`cookie_value`, `setCookieHeader`, `session_data`). A bare `PWD`, the shell's
-  working directory, isn't sensitive;
+  holds its value: `value`, `header`, `jar`, `data`, `raw`, `string` or `hash`
+  (`cookie_value`, `setCookieHeader`, `session_data`, `pass_hash`). A bare
+  `PWD`, the shell's working directory, isn't sensitive;
 - it has a pair such as `connection string`, `config vars`, `session id`,
   `second factor`, `auth code`, `code verifier`, `oauth verifier` or
   `payment method`, or a plural one such as `payment methods` or

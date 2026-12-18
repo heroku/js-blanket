@@ -109,13 +109,20 @@ const NOT_SECRET_KEYS = new Set([
 ]);
 
 /**
- * Endings that make a one-word name sensitive: `PGPASSWORD`, `authtoken`,
- * `accesstoken`, `clientsecret`, `gitcredentials`, `awsaccesskey`.
+ * Endings that make a one-word name sensitive when the rest of the word, read
+ * as the word before them, would make the spaced form sensitive:
+ * `PGPASSWORD`, `authtoken`, `refreshtokens`, `clientsecrets`,
+ * `sessioncookie`, `proxyauthorization`, `gitcredentials`, `awsaccesskey`.
+ * `maxtokens` reads as `max_tokens` and `nexttoken` as `next_token`, so they
+ * aren't.
  */
 const SENSITIVE_ENDINGS = [
   'ACCESSKEY',
   'APIKEY',
   'AUTHKEY',
+  'AUTHORIZATION',
+  'COOKIE',
+  'COOKIES',
   'CREDENTIAL',
   'CREDENTIALS',
   'ENCRYPTIONKEY',
@@ -123,11 +130,14 @@ const SENSITIVE_ENDINGS = [
   'MASTERKEY',
   'PASSWD',
   'PASSWORD',
+  'PASSWORDS',
   'PRIVATEKEY',
   'SECRET',
   'SECRETKEY',
+  'SECRETS',
   'SIGNINGKEY',
   'TOKEN',
+  'TOKENS',
 ];
 
 /**
@@ -154,10 +164,13 @@ const LAST_WORD = new Set([
 
 /**
  * Last words that, after one of LAST_WORD, name what holds its value:
- * `cookie_value`, `setCookieHeader`, `cookie_jar`, `session_data`.
+ * `cookie_value`, `setCookieHeader`, `cookie_jar`, `session_data`. A hash
+ * counts, since a password's hash can be cracked offline: `pass_hash`, and
+ * `passwordhash` like `password_hash`.
  */
 const HOLDERS = new Set([
   'DATA',
+  'HASH',
   'HEADER',
   'HEADERS',
   'JAR',
@@ -458,10 +471,29 @@ function areSensitiveWords(words: readonly string[]): boolean {
     if (index === last && (isOneWordSecretUrl(word) || isOneWordHolder(word))) {
       return true;
     }
-    return SENSITIVE_ENDINGS.some(
-      (ending) => word.length > ending.length && word.endsWith(ending)
-    );
+    return endsSensitively(words, index);
   });
+}
+
+/**
+ * Whether the word at `index` is a word and one of SENSITIVE_ENDINGS run
+ * together, with the name read as if they were spaced: `refreshtokens` like
+ * `refresh_tokens`, `maxtokens` like `max_tokens`, `sessioncookie_data` like
+ * `session_cookie_data`.
+ */
+function endsSensitively(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? '';
+  return SENSITIVE_ENDINGS.some(
+    (ending) =>
+      word.length > ending.length &&
+      word.endsWith(ending) &&
+      areSensitiveWords([
+        ...words.slice(0, index),
+        word.slice(0, -ending.length),
+        ending,
+        ...words.slice(index + 1),
+      ])
+  );
 }
 
 /**
