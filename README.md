@@ -120,11 +120,12 @@ Three pattern presets are exported:
   Slack, Stripe, Anthropic, OpenAI and Salesforce session tokens; JWTs;
   `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and
   `Heroku-Two-Factor-Code` header values; `Bearer`/`Basic` credentials; the
-  password in a URL; secret query and form parameters such as `access_token=`,
-  an OAuth `code=` or `code_verifier=`, or `X-Amz-Signature=`; and PEM private
-  keys. Only the secret is replaced, so the surrounding text still reads. A
-  credential is replaced in full up to 16,384 characters, Node's default maximum
-  HTTP header size.
+  password in a URL; Slack, Discord, Microsoft Teams and Zapier webhook URLs,
+  whose path is the credential; secret query and form parameters such as
+  `access_token=`, an OAuth `code=` or `code_verifier=`, or `X-Amz-Signature=`;
+  and PEM private keys. Only the secret is replaced, so the surrounding text
+  still reads. A credential is replaced in full up to 16,384 characters, Node's
+  default maximum HTTP header size.
 - `HOME_PATH_PATTERNS`: the user name in home directory paths (`/Users/<name>/`,
   `/home/<name>/`, `C:\Users\<name>\`), and UNC paths whole; see
   [Error Values](#error-values).
@@ -343,10 +344,17 @@ A name is sensitive when:
 - a word is `key` after another word (`stripe_key`, `secret_key`, `ssh_key`),
   except a key that isn't a secret: `public_key`, `cache_key`, `primary_key`,
   `sort_key`, `partition_key`, `idempotency_key`. A bare `key` isn't sensitive;
-- a one-word name ends in one (`PGPASSWORD`, `authtoken`, `clientsecret`,
-  `sshprivatekey`, `awsaccesskey`), is a run-together secret word such as
-  `apikey`, `authkey` or `secretkey`, or is a secret word run together with a
-  word for what holds it (`tokenvalue`, `sessiondata`);
+- a one-word name is sensitive when spaced out. It's split before a secret word
+  it ends in: `token`, `secret`, `password`, `passwd`, `passphrase`, `key`,
+  `credential`, `authorization`, `cookie`, `jwt`, `dsn`, `salt` or `otp`, or a
+  plural one. So `PGPASSWORD` reads as `PG_PASSWORD`, `refreshtokens` as
+  `refresh_tokens` and `sentrydsn` as `sentry_dsn`, and they're sensitive, while
+  `maxtokens` reads as `max_tokens` and `cachekey` as `cache_key`, and they
+  aren't. A word for a token count or a key that isn't a secret is also split
+  off, so `maxoutputtokens` reads as `max_output_tokens`. A secret word run
+  together with a word for what holds it is sensitive too (`tokenvalue`,
+  `sessiondata`, `passwordhash`). Words such as `monkey` and `basalt` aren't
+  split;
 - the last word is `code` after a word for a one-time or authorization code,
   such as `auth`, `oauth`, `mfa`, `otp`, `sms`, `two factor`, `verification`,
   `reset` or `device` (`auth_code`, `mfaCode`, `heroku-two-factor-code`).
@@ -354,9 +362,9 @@ A name is sensitive when:
 - the last word is `auth`, `cookie`, `dsn`, `pass`, `pwd`, `salt`, `session` or
   a session cookie's name (`sessionid`, `JSESSIONID`, `PHPSESSID`) (`DB_PASS`,
   `SENTRY_DSN`, `Set-Cookie`), or one of those is followed by a word for what
-  holds its value: `value`, `header`, `jar`, `data`, `raw` or `string`
-  (`cookie_value`, `setCookieHeader`, `session_data`). A bare `PWD`, the shell's
-  working directory, isn't sensitive;
+  holds its value: `value`, `header`, `jar`, `data`, `raw`, `string` or `hash`,
+  or a plural one (`cookie_value`, `setCookieHeader`, `session_data`,
+  `pass_hash`). A bare `PWD`, the shell's working directory, isn't sensitive;
 - it has a pair such as `connection string`, `config vars`, `session id`,
   `second factor`, `auth code`, `code verifier`, `oauth verifier` or
   `payment method`, or a plural one such as `payment methods` or
