@@ -60,7 +60,8 @@ export const PII_PATTERNS: readonly RegExp[] = Object.freeze([
  * lines: Heroku API tokens; GitHub, npm, AWS, Slack, Stripe, Anthropic, OpenAI
  * and Salesforce tokens; JWTs; Authorization, Cookie, Set-Cookie, X-Api-Key
  * and Heroku-Two-Factor-Code header values; `Bearer`/`Basic` credentials; the
- * password in a URL; and secret query and form parameters such as
+ * password in a URL; Slack, Discord, Microsoft Teams and Zapier webhook URLs,
+ * whose path is the credential; and secret query and form parameters such as
  * `access_token=`, an OAuth `code=` or `code_verifier=`, or
  * `X-Amz-Signature=`. Each pattern matches only the secret, so
  * `Bearer abc123…` becomes `Bearer [SCRUBBED]` and
@@ -205,6 +206,24 @@ export const CREDENTIAL_PATTERNS: readonly RegExp[] = Object.freeze([
   // secret and restricted keys (`sk_live_`, `rk_test_` and so on), and
   // Anthropic and OpenAI API keys (`sk-ant-`, `sk-proj-`).
   /\b(?:gh[oprsu]_[A-Za-z\d]{36,255}|github_pat_\w{22,255}|npm_[A-Za-z\d]{36,255}|(?:AKIA|ASIA)[A-Z\d]{16}\b|xox[abeoprs]-[A-Za-z\d-]{10,255}|[rs]k_(?:live|test)_[A-Za-z\d]{16,255}|sk-(?:ant|proj)-[\w-]{20,16384})/g,
+
+  // Webhook URLs whose path is the credential, since anyone with the URL can
+  // post through it: Slack (`hooks.slack.com/services/…`, and `/workflows/`
+  // and `/triggers/`), Discord (`discord.com/api/webhooks/<id>/<token>`, also
+  // on discordapp.com, ptb. and canary., and with an API version), Microsoft
+  // Teams incoming webhooks (`<tenant>.webhook.office.com/webhookb2/…` and the
+  // older `outlook.office.com/webhook/…`) and Zapier catch hooks
+  // (`hooks.zapier.com/hooks/catch/…`). The host and the prefix are kept and
+  // the path after them is replaced, up to `?`, `#`, `.`, whitespace or a
+  // quote, so `?wait=true` and the end of a sentence are kept. Webhook URLs
+  // that carry the secret in a parameter instead, such as Google Chat's
+  // `&token=` and Power Automate's `&sig=`, are covered by the parameter
+  // patterns above. Other webhook URLs, such as the endpoint of a Heroku app
+  // webhook, are only an address and are left alone.
+  /(?<=\bhooks\.slack\.com\/(?:services|workflows|triggers)\/)[\w/-]{1,1024}/gi,
+  /(?<=\b(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d{1,2}\/)?webhooks\/)[\w/-]{1,1024}/gi,
+  /(?<=\b(?:[\w-]{1,63}\.webhook\.office\.com\/webhookb2|outlook\.office(?:365)?\.com\/webhook)\/)[\w@/-]{1,1024}/gi,
+  /(?<=\bhooks\.zapier\.com\/hooks\/catch\/)[\w/-]{1,1024}/gi,
 
   // Salesforce session IDs: the org ID, `!`, then the session secret. The org
   // ID is kept.

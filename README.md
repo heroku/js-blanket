@@ -120,11 +120,12 @@ Three pattern presets are exported:
   Slack, Stripe, Anthropic, OpenAI and Salesforce session tokens; JWTs;
   `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and
   `Heroku-Two-Factor-Code` header values; `Bearer`/`Basic` credentials; the
-  password in a URL; secret query and form parameters such as `access_token=`,
-  an OAuth `code=` or `code_verifier=`, or `X-Amz-Signature=`; and PEM private
-  keys. Only the secret is replaced, so the surrounding text still reads. A
-  credential is replaced in full up to 16,384 characters, Node's default maximum
-  HTTP header size.
+  password in a URL; Slack, Discord, Microsoft Teams and Zapier webhook URLs,
+  whose path is the credential; secret query and form parameters such as
+  `access_token=`, an OAuth `code=` or `code_verifier=`, or `X-Amz-Signature=`;
+  and PEM private keys. Only the secret is replaced, so the surrounding text
+  still reads. A credential is replaced in full up to 16,384 characters, Node's
+  default maximum HTTP header size.
 - `HOME_PATH_PATTERNS`: the user name in home directory paths (`/Users/<name>/`,
   `/home/<name>/`, `C:\Users\<name>\`), and UNC paths whole; see
   [Error Values](#error-values).

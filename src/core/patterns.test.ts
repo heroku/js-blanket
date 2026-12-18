@@ -713,6 +713,94 @@ describe('CREDENTIAL_PATTERNS', () => {
     });
   });
 
+  describe('webhook URLs', () => {
+    // Fake values in each service's format, split so secret scanners don't
+    // take them for real webhook URLs.
+    const slack = 'https://hooks.slack' + '.com';
+    const discord = 'https://discord' + '.com/api';
+    const secret = 'AbCdEfGhIjKlMnOpQrStUvWx';
+
+    it('replaces the path of Slack webhook URLs', () => {
+      for (const kind of ['services', 'workflows', 'triggers']) {
+        expect(
+          scrub(
+            `posting to ${slack}/${kind}/T00000000/B00000000/${secret} failed`
+          )
+        ).to.equal(`posting to ${slack}/${kind}/[SCRUBBED] failed`);
+      }
+    });
+
+    it('replaces the ID and token of Discord webhook URLs, and keeps the query', () => {
+      expect(
+        scrub(`${discord}/webhooks/123456789012345678/${secret}-_x?wait=true`)
+      ).to.equal(`${discord}/webhooks/[SCRUBBED]?wait=true`);
+      expect(
+        scrub(`https://canary.discordapp.com/api/v10/webhooks/123/${secret}`)
+      ).to.equal('https://canary.discordapp.com/api/v10/webhooks/[SCRUBBED]');
+    });
+
+    it('replaces the path of Microsoft Teams and Zapier webhook URLs', () => {
+      const guid = '0a1b2c3d-0000-4000-8000-00000000abcd';
+      expect(
+        scrub(
+          `https://contoso.webhook.office.com/webhookb2/${guid}@${guid}/IncomingWebhook/${secret}/${guid}`
+        )
+      ).to.equal('https://contoso.webhook.office.com/webhookb2/[SCRUBBED]');
+      expect(
+        scrub(
+          `https://outlook.office.com/webhook/${guid}@${guid}/IncomingWebhook/${secret}`
+        )
+      ).to.equal('https://outlook.office.com/webhook/[SCRUBBED]');
+      expect(
+        scrub('https://hooks.zapier.com/hooks/catch/123456/abcdefg/')
+      ).to.equal('https://hooks.zapier.com/hooks/catch/[SCRUBBED]');
+    });
+
+    it('stops at a quote or the end of a sentence, and scrubbing twice gives the same text', () => {
+      const json = `{"webhook_url":"${slack}/services/T00000000/B00000000/${secret}","channel":"#ops"}`;
+      const once = scrub(json);
+      expect(once).to.equal(
+        `{"webhook_url":"${slack}/services/[SCRUBBED]","channel":"#ops"}`
+      );
+      expect(scrub(once)).to.equal(once);
+      expect(scrub(`Set it to ${discord}/webhooks/1/${secret}.`)).to.equal(
+        `Set it to ${discord}/webhooks/[SCRUBBED].`
+      );
+    });
+
+    it('leaves the secret in a parameter to the parameter patterns', () => {
+      expect(
+        scrub(
+          'https://chat.googleapis.com/v1/spaces/AAAA/messages?key=AIzaExample&token=abcDEF123'
+        )
+      ).to.equal(
+        'https://chat.googleapis.com/v1/spaces/AAAA/messages?key=AIzaExample&token=[SCRUBBED]'
+      );
+      expect(
+        scrub(
+          'https://prod-01.westus.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?api-version=2016-06-01&sv=1.0&sig=abcDEF123'
+        )
+      ).to.equal(
+        'https://prod-01.westus.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?api-version=2016-06-01&sv=1.0&sig=[SCRUBBED]'
+      );
+    });
+
+    it('leaves other webhook URLs and near misses alone', () => {
+      for (const text of [
+        'https://my-app.herokuapp.com/webhooks/github',
+        'https://example.com/api/webhooks/123/abc',
+        'https://example.com/hooks/catch/123/abc',
+        'https://notdiscord.com/api/webhooks/123/abc',
+        `${slack}/`,
+        `${slack}/services/`,
+        `${discord}/webhooks`,
+        'webhook_url: https://api.example.com/heroku/events',
+      ]) {
+        expect(scrub(text)).to.equal(text);
+      }
+    });
+  });
+
   it('stays fast on long input', () => {
     const inputs = [
       'a.'.repeat(100_000),
@@ -755,6 +843,13 @@ describe('CREDENTIAL_PATTERNS', () => {
       `sk-ant-${'-'.repeat(200_000)}`,
       `00D${'a'.repeat(200_000)}!`,
       '00Daaaaaaaaaaaa!'.repeat(12_000),
+      'hooks.slack.com/services/'.repeat(8_000),
+      `hooks.slack.com/services/${'/'.repeat(200_000)}`,
+      'discord.com/api/v10/webhooks/'.repeat(7_000),
+      `${'a'.repeat(200_000)}.webhook.office.com/webhookb2/`,
+      'a.webhook.office.com/webhookb2/'.repeat(6_000),
+      `outlook.office.com/webhook/${'@'.repeat(200_000)}`,
+      'hooks.zapier.com/hooks/catch/'.repeat(7_000),
     ];
     for (const input of inputs) {
       const start = performance.now();
