@@ -923,7 +923,9 @@ describe('CREDENTIAL_PATTERNS', () => {
       scrub(input);
       expect(performance.now() - start).to.be.lessThan(500);
     }
-  });
+    // Each input has its own limit; all of them together can take more than
+    // vitest's default 5 seconds on a slow runner with coverage on.
+  }, 30_000);
 });
 
 describe('PII_PATTERNS', () => {
