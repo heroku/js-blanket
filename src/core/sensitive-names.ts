@@ -2,7 +2,7 @@
  * Words that make a name sensitive wherever they appear, unless a qualifier
  * follows (see QUALIFIERS): `SECRET_KEY_BASE`, `apiKey`, `x-api-key`,
  * `client_secret`, `X-Hub-Signature-256`. Includes the one-word spellings of
- * phrases, such as `secretkey` and `configvars`.
+ * phrases, such as `authcode` and `configvars`.
  */
 const ANY_WORD = new Set([
   'ASSERTION',
@@ -449,7 +449,9 @@ function remember(
  * Whether a name, already split by `nameWords`, is sensitive. With `split`,
  * a word that doesn't count on its own is also read with a sensitive ending
  * split off (see endsSensitively). The words of that reading aren't split
- * again, which keeps the cost of a name linear in its length.
+ * again, so each word is read at most once more as a whole name. That's
+ * quadratic in the number of words, which the 256-character cap in
+ * `nameWords` keeps small.
  */
 function areSensitiveWords(words: readonly string[], split: boolean): boolean {
   const last = words.length - 1;
@@ -529,8 +531,9 @@ function areSensitiveWords(words: readonly string[], split: boolean): boolean {
  *
  * One of ENDING_CONTEXTS right before the ending is split off too, so
  * `nextpagetoken` reads as `next_page_token` and `maxoutputtokens` as
- * `max_output_tokens`. A three-letter one isn't split off unless it's all
- * that's left, since `admintokens` isn't `ad_min_tokens`.
+ * `max_output_tokens`. A three-letter one is never split off, since
+ * `admintokens` isn't `ad_min_tokens`; `maxtokens` doesn't need it, as
+ * `max` is all that's left before the ending.
  */
 function endsSensitively(words: readonly string[], index: number): boolean {
   const word = words[index] ?? '';

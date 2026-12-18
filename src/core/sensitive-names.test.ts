@@ -195,7 +195,7 @@ describe('isSensitiveName', () => {
     'passwordsalt',
     'sshpassphrase',
     'smsotp',
-    // A secret word before a word that changes what a token means elsewhere
+    // A secret word after one that ends in a count word, like MIN in ADMIN
     'admintokens',
     'sysadmintokens',
   ])('%j is sensitive', (name) => {
@@ -372,6 +372,8 @@ describe('isSensitiveName', () => {
   });
 
   it('is fast on a long name of run-together words', () => {
+    // 30 of these run past the 256-character cap, so this is as long as such
+    // a name gets.
     for (const word of ['maxtokens', 'nexttoken', 'haspassword', 'datahash']) {
       const name = `${word}_`.repeat(30);
       const start = performance.now();
