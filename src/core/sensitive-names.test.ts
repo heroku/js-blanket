@@ -183,7 +183,21 @@ describe('isSensitiveName', () => {
     'githubtoken_data',
     'sessioncookie_data',
     'passwordhash',
+    'passwordhashes',
     'pass_hash',
+    // Run together with a key, DSN, salt, passphrase or one-time password
+    'sessionkey',
+    'hmackey',
+    'sshkey',
+    'sshkeys',
+    'sendgridkey',
+    'sentrydsn',
+    'passwordsalt',
+    'sshpassphrase',
+    'smsotp',
+    // A secret word before a word that changes what a token means elsewhere
+    'admintokens',
+    'sysadmintokens',
   ])('%j is sensitive', (name) => {
     expect(isSensitiveName(name)).toBe(true);
   });
@@ -220,6 +234,26 @@ describe('isSensitiveName', () => {
     'haspassword',
     'authtoken_ttl',
     'sessioncookie_banner',
+    'nextpagetoken',
+    'nextpagetokens',
+    'maxoutputtokens',
+    'cachereadinputtokens',
+    'totalusagetokens',
+    'cachekey',
+    'publickey',
+    'rsapublickey',
+    'idempotencykey',
+    'hotkey',
+    'monkey',
+    'turkeys',
+    'basalt',
+    'valkey',
+    'ValkeyClient',
+    'iovalkey_options',
+    'BASTION_REKEYS_AFTER',
+    'allkeys-lru',
+    'pubkey',
+    'edgekey',
     'payment_methods_count',
     // Counts and public values
     'max_tokens',
@@ -335,6 +369,54 @@ describe('isSensitiveName', () => {
     const start = performance.now();
     isSensitiveName(name);
     expect(performance.now() - start).toBeLessThan(100);
+  });
+
+  it('is fast on a long name of run-together words', () => {
+    for (const word of ['maxtokens', 'nexttoken', 'haspassword', 'datahash']) {
+      const name = `${word}_`.repeat(30);
+      const start = performance.now();
+      isSensitiveName(name);
+      expect(performance.now() - start).toBeLessThan(20);
+    }
+  });
+
+  // Every ending in SENSITIVE_ENDINGS, listed here so that dropping one fails,
+  // plus compound key words such as APIKEY, which the KEY ending covers.
+  it.each([
+    'ACCESSKEY',
+    'APIKEY',
+    'AUTHKEY',
+    'AUTHORIZATION',
+    'COOKIE',
+    'COOKIES',
+    'CREDENTIAL',
+    'CREDENTIALS',
+    'DSN',
+    'ENCRYPTIONKEY',
+    'JWT',
+    'KEY',
+    'KEYS',
+    'MASTERKEY',
+    'OTP',
+    'PASSPHRASE',
+    'PASSWD',
+    'PASSWORD',
+    'PASSWORDS',
+    'PRIVATEKEY',
+    'SALT',
+    'SECRET',
+    'SECRETKEY',
+    'SECRETS',
+    'SIGNINGKEY',
+    'TOKEN',
+    'TOKENS',
+  ])('reads a word run together with %s as its spaced form', (ending) => {
+    for (const name of [`stripe${ending}`, `STRIPE${ending}`]) {
+      expect(isSensitiveName(name)).toBe(true);
+    }
+    expect(isSensitiveName(`stripe${ending.toLowerCase()}`)).toBe(
+      isSensitiveName(`stripe_${ending.toLowerCase()}`)
+    );
   });
 
   it('works as a field matcher', () => {

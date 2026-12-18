@@ -5,11 +5,8 @@
  * phrases, such as `secretkey` and `configvars`.
  */
 const ANY_WORD = new Set([
-  'ACCESSKEY',
-  'APIKEY',
   'ASSERTION',
   'AUTHCODE',
-  'AUTHKEY',
   'AUTHHEADER',
   'AUTHORIZATION',
   'BEARER',
@@ -17,13 +14,11 @@ const ANY_WORD = new Set([
   'CONNECTIONSTRING',
   'CREDENTIAL',
   'CREDENTIALS',
-  'ENCRYPTIONKEY',
   'HMAC',
   'HOTP',
   'JWT',
   'KEY',
   'KEYS',
-  'MASTERKEY',
   'NONCE',
   'OAUTHCODE',
   'OTP',
@@ -31,14 +26,11 @@ const ANY_WORD = new Set([
   'PASSWD',
   'PASSWORD',
   'PASSWORDS',
-  'PRIVATEKEY',
   'SAML',
   'SECONDFACTOR',
   'SECRET',
-  'SECRETKEY',
   'SECRETS',
   'SIGNATURE',
-  'SIGNINGKEY',
   'SSO',
   'TOKEN',
   'TOKENS',
@@ -109,36 +101,79 @@ const NOT_SECRET_KEYS = new Set([
 ]);
 
 /**
- * Endings that make a one-word name sensitive when the rest of the word, read
- * as the word before them, would make the spaced form sensitive:
- * `PGPASSWORD`, `authtoken`, `refreshtokens`, `clientsecrets`,
- * `sessioncookie`, `proxyauthorization`, `gitcredentials`, `awsaccesskey`.
- * `maxtokens` reads as `max_tokens` and `nexttoken` as `next_token`, so they
- * aren't.
+ * Secret words that a one-word name can end in, such as the `PASSWORD` in
+ * `PGPASSWORD` or the `TOKENS` in `refreshtokens`. The ending is split off,
+ * and the name is sensitive if it would be with the two spaced: `PGPASSWORD`
+ * reads as `PG_PASSWORD`, so it is, and `maxtokens` reads as `max_tokens`, a
+ * count, so it isn't. See endsSensitively.
+ *
+ * `KEY` covers the compound key words too: `stripeapikey` reads as
+ * `stripeapi_key`. NOT_SECRET_KEYS and NOT_RUN_TOGETHER keep `cachekey`,
+ * `publickey` and `monkey` from reading as secrets.
+ *
+ * Each one must also be in ANY_WORD or LAST_WORD, or splitting it off can't
+ * make a name sensitive. The other LAST_WORD words aren't endings, since too
+ * many ordinary words end in them: `bypass`, `oauth`, `possession`.
  */
 const SENSITIVE_ENDINGS = [
-  'ACCESSKEY',
-  'APIKEY',
-  'AUTHKEY',
   'AUTHORIZATION',
   'COOKIE',
   'COOKIES',
   'CREDENTIAL',
   'CREDENTIALS',
-  'ENCRYPTIONKEY',
+  'DSN',
   'JWT',
-  'MASTERKEY',
+  'KEY',
+  'KEYS',
+  'OTP',
+  'PASSPHRASE',
   'PASSWD',
   'PASSWORD',
   'PASSWORDS',
-  'PRIVATEKEY',
+  'SALT',
   'SECRET',
-  'SECRETKEY',
   'SECRETS',
-  'SIGNINGKEY',
   'TOKEN',
   'TOKENS',
 ];
+
+/**
+ * Words before an ending that change what it means: `max` and `input` make
+ * `tokens` a count, `next` and `page` make `token` a cursor, and `cache` and
+ * `public` make `key` something other than a secret. Longest first, so the
+ * longest match is split off.
+ */
+const ENDING_CONTEXTS = [
+  ...TOKEN_COUNTS,
+  ...NOT_SECRET_TOKENS,
+  ...NOT_SECRET_KEYS,
+].sort((a, b) => b.length - a.length);
+
+/**
+ * Words that end in one of SENSITIVE_ENDINGS but aren't secrets, and their
+ * plurals, which aren't split: `hotkey`, `monkey`, `basalt`, `Valkey`,
+ * `iovalkey`, `pubkey`, the `rekeys` in `BASTION_REKEYS_AFTER` and the
+ * `allkeys` in `allkeys-lru`. They must match the whole word, since
+ * `securekey` ends in `rekey`.
+ */
+const NOT_RUN_TOGETHER = new Set([
+  'ALLKEY',
+  'BASALT',
+  'DONKEY',
+  'EDGEKEY',
+  'HOCKEY',
+  'HOTKEY',
+  'IOVALKEY',
+  'JOCKEY',
+  'LACKEY',
+  'MONKEY',
+  'PUBKEY',
+  'REKEY',
+  'TURKEY',
+  'TURNKEY',
+  'VALKEY',
+  'WHISKEY',
+]);
 
 /**
  * Words that make a name sensitive only as its last word, or followed by one
@@ -171,6 +206,7 @@ const LAST_WORD = new Set([
 const HOLDERS = new Set([
   'DATA',
   'HASH',
+  'HASHES',
   'HEADER',
   'HEADERS',
   'JAR',
@@ -380,7 +416,9 @@ export function isSensitiveName(name: string): boolean {
   if (typeof name !== 'string') {
     return false;
   }
-  return remember(verdicts, name, () => areSensitiveWords(nameWords(name)));
+  return remember(verdicts, name, () =>
+    areSensitiveWords(nameWords(name), true)
+  );
 }
 
 /**
@@ -407,8 +445,13 @@ function remember(
   return verdict;
 }
 
-/** Whether a name, already split by `nameWords`, is sensitive. */
-function areSensitiveWords(words: readonly string[]): boolean {
+/**
+ * Whether a name, already split by `nameWords`, is sensitive. With `split`,
+ * a word that doesn't count on its own is also read with a sensitive ending
+ * split off (see endsSensitively). The words of that reading aren't split
+ * again, which keeps the cost of a name linear in its length.
+ */
+function areSensitiveWords(words: readonly string[], split: boolean): boolean {
   const last = words.length - 1;
   if (last > 0 && FLAG_STARTS.has(words[0] ?? '')) {
     return false;
@@ -468,32 +511,49 @@ function areSensitiveWords(words: readonly string[]): boolean {
       }
       return true;
     }
-    if (index === last && (isOneWordSecretUrl(word) || isOneWordHolder(word))) {
+    if (
+      index === last &&
+      (isOneWordSecretUrl(word) || isOneWordHolder(word, split))
+    ) {
       return true;
     }
-    return endsSensitively(words, index);
+    return split && endsSensitively(words, index);
   });
 }
 
 /**
- * Whether the word at `index` is a word and one of SENSITIVE_ENDINGS run
- * together, with the name read as if they were spaced: `refreshtokens` like
- * `refresh_tokens`, `maxtokens` like `max_tokens`, `sessioncookie_data` like
- * `session_cookie_data`.
+ * Whether the name is sensitive with the word at `index` read as words run
+ * together that end in one of SENSITIVE_ENDINGS, as if they were spaced:
+ * `refreshtokens` like `refresh_tokens`, `sessioncookie_data` like
+ * `session_cookie_data`, and `maxtokens` like `max_tokens`, which isn't.
+ *
+ * One of ENDING_CONTEXTS right before the ending is split off too, so
+ * `nextpagetoken` reads as `next_page_token` and `maxoutputtokens` as
+ * `max_output_tokens`. A three-letter one isn't split off unless it's all
+ * that's left, since `admintokens` isn't `ad_min_tokens`.
  */
 function endsSensitively(words: readonly string[], index: number): boolean {
   const word = words[index] ?? '';
-  return SENSITIVE_ENDINGS.some(
-    (ending) =>
-      word.length > ending.length &&
-      word.endsWith(ending) &&
-      areSensitiveWords([
-        ...words.slice(0, index),
-        word.slice(0, -ending.length),
-        ending,
-        ...words.slice(index + 1),
-      ])
-  );
+  if (NOT_RUN_TOGETHER.has(word.replace(/S$/, ''))) {
+    return false;
+  }
+  return SENSITIVE_ENDINGS.some((ending) => {
+    if (word.length <= ending.length || !word.endsWith(ending)) {
+      return false;
+    }
+    const before = word.slice(0, -ending.length);
+    const context = ENDING_CONTEXTS.find(
+      (one) =>
+        before.length > one.length && one.length > 3 && before.endsWith(one)
+    );
+    const spaced = context
+      ? [before.slice(0, -context.length), context, ending]
+      : [before, ending];
+    return areSensitiveWords(
+      [...words.slice(0, index), ...spaced, ...words.slice(index + 1)],
+      false
+    );
+  });
 }
 
 /**
@@ -513,11 +573,14 @@ function isOneWordSecretUrl(word: string): boolean {
  * same as its spaced form: `tokenvalue` like `token_value`, `sessiondata`
  * like `session_data`. A bare `keyvalue` isn't, as `key_value` isn't.
  */
-function isOneWordHolder(word: string): boolean {
+function isOneWordHolder(word: string, split: boolean): boolean {
   for (const holder of HOLDERS) {
     if (word.length > holder.length && word.endsWith(holder)) {
       const before = word.slice(0, -holder.length);
-      if (areSensitiveWords([before]) || areSensitiveWords([before, holder])) {
+      if (
+        areSensitiveWords([before], split) ||
+        areSensitiveWords([before, holder], split)
+      ) {
         return true;
       }
     }
@@ -552,7 +615,7 @@ export function isSensitiveQueryName(name: string): boolean {
 const queryVerdicts = new Map<string, boolean>();
 
 function isQueryNameWords(words: readonly string[]): boolean {
-  if (areSensitiveWords(words)) {
+  if (areSensitiveWords(words, true)) {
     return true;
   }
   const last = words[words.length - 1];
